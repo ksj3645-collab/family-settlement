@@ -1,5 +1,5 @@
 // 오프라인 지원: 앱 화면은 캐시 우선, 정산 자료는 네트워크 우선(실패 시 마지막 자료)
-const VERSION = 'settle-v1';
+const VERSION = 'settle-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'crypto.js', 'extract.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

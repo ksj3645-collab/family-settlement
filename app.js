@@ -1,292 +1,368 @@
-/* 대리운전 정산 – 가족 공유 앱 */
+/* 대리운전 정산 v2 – 가족 공유 앱
+ * 화면 구성(목적 중심): 이번 주(얼마 더 벌어야 하나·누구에게 얼마 보내나) / 이번 달(돈의 흐름·각자 받을 돈) / 고정비(지급·남은 회차) / 송금 기록 */
 (function () {
   'use strict';
   const DATA_URL = 'data.enc.json';
   const LS = { pw: 'settle.pw', env: 'settle.env', gh: 'settle.gh', view: 'settle.view' };
   const $ = (s, el) => (el || document).querySelector(s);
   const main = $('#main');
-
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { } }
   };
+  const S = { env: null, data: null, pw: null, month: null, weekIdx: 0, tab: 'week', fxWho: 'all' };
+  try { const v = JSON.parse(store.get(LS.view) || '{}'); if (v.tab) S.tab = v.tab; } catch (e) { }
 
-  const S = { env: null, data: null, pw: null, month: null, weekIdx: null, mode: 'week', tab: 'summary', fOwner: 'all', fStatus: 'all' };
-  try { const v = JSON.parse(store.get(LS.view) || '{}'); if (v.mode) S.mode = v.mode; } catch (e) { }
+  // 스킨: ?skin= 으로 미리보기, 없으면 저장값 → 기본값
+  const DEFAULT_SKIN = 'sky';
+  (function () {
+    const q = new URLSearchParams(location.search).get('skin');
+    const skin = q || store.get('settle.skin') || DEFAULT_SKIN;
+    document.documentElement.dataset.skin = skin;
+  })();
 
   // ---------- 형식 ----------
   const won = n => (Math.round(n || 0)).toLocaleString('ko-KR');
+  const man = n => { const v = Math.round((n || 0) / 1000); return v ? (v / 10).toFixed(v % 10 ? 1 : 0) : '0'; }; // 만원 단위(소수 1자리)
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const md = iso => { const [, m, d] = iso.split('-'); return (+m) + '.' + (+d); };
   const ym = k => { const [y, m] = k.split('-'); return y + '년 ' + (+m) + '월'; };
+  const DOW = '일월화수목금토';
+  const pct = (a, b) => b > 0 ? Math.max(0, Math.min(100, a / b * 100)) : (a > 0 ? 100 : 0);
   function stampTime(iso) {
     if (!iso) return '-';
     const d = new Date(iso);
-    return (d.getMonth() + 1) + '. ' + d.getDate() + '. ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return (d.getMonth() + 1) + '.' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
   function todayISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-  function weekNo(w) {
-    const [y, m, d] = w.start.split('-').map(Number);
-    const first = new Date(y, m - 1, 1).getDay();
-    return Math.ceil((d + first) / 7);
-  }
+  function addDays(iso, n) { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function weekNo(w) { const [y, m, d] = w.start.split('-').map(Number); return Math.ceil((d + new Date(y, m - 1, 1).getDay()) / 7); }
   function nextMonthFirst(k) { let [y, m] = k.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0') + '-01'; }
+  function monthsBetween(a, b) { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); }
+  const NAME = { ar: '강아라', sj: '김성진' };
 
   // ---------- 데이터 파생 ----------
-  function monthsList() { return [...new Set(S.data.weeks.map(w => w.month))]; }
-  function weeksOf(m) { return S.data.weeks.filter(w => w.month === m); }
+  const months = () => [...new Set(S.data.weeks.map(w => w.month))];
+  const weeksOf = m => S.data.weeks.filter(w => w.month === m);
+  const dayIncome = d => d.point + d.cash + d.acct;
   function paid(month, until) {
     let ar = 0, sj = 0;
     for (const p of S.data.payments) if (p.month === month && (!until || p.date <= until)) { ar += p.ar; sj += p.sj; }
     return { ar, sj };
   }
-  function current() {
-    const ws = weeksOf(S.month);
-    if (S.mode === 'month') return { w: ws[ws.length - 1], until: null, ws };
-    const w = ws[Math.min(S.weekIdx, ws.length - 1)] || ws[ws.length - 1];
-    return { w, until: w.end, ws };
+  // 주 목표(앱 계산): 이번 주 시작 전 남은 필요액 ÷ 이달 남은 주 수, 천원 올림
+  function weekPlan(ws, i) {
+    const w = ws[i];
+    const before = w.monthCum - w.income;
+    const remainBefore = Math.max(w.target - before, 0);
+    const left = ws.length - i;
+    const need = Math.ceil(remainBefore / left / 1000) * 1000;
+    const got = w.income;
+    const t = todayISO();
+    let daysLeft = 0;
+    if (t < w.start) daysLeft = 7; else if (t <= w.end) daysLeft = Math.round((new Date(w.end) - new Date(t)) / 864e5) + 1;
+    const short = Math.max(need - got, 0);
+    const state = t > w.end ? (got >= need ? 'ok' : 'miss') : (t >= w.start ? 'now' : 'next');
+    return { need, got, short, daysLeft, perDay: daysLeft ? Math.ceil(short / daysLeft / 1000) * 1000 : 0, state, remainBefore, left };
   }
   function fixedItemsFor(month) {
     const first = month + '-01', next = nextMonthFirst(month);
-    return S.data.fixedItems.filter(it => it.start < next && it.end >= first && it.amt > 0 &&
-      !(it.who === 'ar' && month === S.data.excludeAraMonth));
+    return S.data.fixedItems.filter(it => it.start < next && it.end >= first && it.amt > 0 && !(it.who === 'ar' && month === S.data.excludeAraMonth));
   }
   function fixedStatus(month, w, until) {
-    const p = paid(month, until);
-    const out = {};
+    const p = paid(month, until), out = {};
     for (const who of ['ar', 'sj']) {
       const carry = w[who + 'Carry'] || 0;
-      const items = fixedItemsFor(month).filter(i => i.who === who);
       const list = [];
       if (carry > 0) list.push({ name: '이전 달 미송금', amt: carry, who, carry: true });
-      list.push(...items);
+      fixedItemsFor(month).filter(i => i.who === who).forEach(i => list.push(Object.assign({}, i)));
       let left = p[who];
-      for (const it of list) { it.paid = Math.min(it.amt, Math.max(left, 0)); left -= it.paid; it.remain = it.amt - it.paid; }
+      for (const it of list) {
+        it.paid = Math.min(it.amt, Math.max(left, 0)); left -= it.paid; it.remain = it.amt - it.paid;
+        if (!it.carry) { it.left = monthsBetween(month, it.end.slice(0, 7)); it.total = monthsBetween(it.start.slice(0, 7), it.end.slice(0, 7)) + 1; }
+      }
       const need = w[who + 'Fixed'] + carry;
-      const itemSum = list.reduce((a, b) => a + b.amt, 0);
-      const fixedPaid = Math.min(p[who], need);
-      out[who] = { list, need, paid: fixedPaid, remain: need - fixedPaid, itemSum, mismatch: itemSum !== need, totalPaid: p[who] };
+      out[who] = { list, need, paid: Math.min(p[who], need), itemSum: list.reduce((a, b) => a + b.amt, 0) };
     }
     return out;
   }
-  function statusBadge(paidAmt, need) {
+  // 이달 돈의 흐름: 수입 → 운영비 → 아라 고정비 → 성진 고정비 → 남은 돈 6:4
+  function monthFlow(m) {
+    const ws = weeksOf(m), lw = ws[ws.length - 1];
+    const income = lw.monthCum;
+    const general = ws.reduce((a, w) => a + w.costGeneral, 0);
+    const endCost = lw.sjChargePay + lw.arTollPay;
+    const arNeed = lw.arFixed + (ws[0].arCarry || 0), sjNeed = lw.sjFixed + (ws[0].sjCarry || 0);
+    let avail = income - general - endCost;
+    const arGot = Math.max(Math.min(avail, arNeed), 0); avail -= arGot;
+    const sjGot = Math.max(Math.min(avail, sjNeed), 0); avail -= sjGot;
+    const rest = Math.max(avail, 0);
+    const excelSplit = lw.sjProfitCum + lw.arProfitCum > 0;
+    const sjP = excelSplit ? lw.sjProfitCum : Math.round(rest * 0.6), arP = excelSplit ? lw.arProfitCum : rest - Math.round(rest * 0.6);
+    const shortage = Math.max(general + endCost + arNeed + sjNeed - income, 0);
+    return { ws, lw, income, general, endCost, arNeed, sjNeed, arGot, sjGot, rest, sjP, arP, excelSplit, shortage };
+  }
+  function statusBadge(p, need) {
     if (need <= 0) return '<span class="badge">해당 없음</span>';
-    if (paidAmt >= need) return '<span class="badge ok">지급 완료</span>';
-    if (paidAmt > 0) return '<span class="badge warn">일부 지급</span>';
+    if (p >= need) return '<span class="badge ok">✓ 완료</span>';
+    if (p > 0) return '<span class="badge warn">일부</span>';
     return '<span class="badge bad">미지급</span>';
   }
 
-  // ---------- 화면 ----------
+  // ---------- 공통 상단 ----------
   function renderStamp() {
     const d = S.data;
-    $('#stamp').innerHTML = d ? `<div><span class="dot"></span>엑셀 저장 ${stampTime(d.excelSavedAt)}<br><span style="margin-left:12px">앱 반영 ${stampTime(d.generatedAt)} · 마지막으로 올린 자료입니다.</span></div><span class="badge out">조회 전용</span>` : '';
+    $('#stamp').innerHTML = d ? `<span class="dot"></span>엑셀 저장 ${stampTime(d.excelSavedAt)} · 앱 반영 ${stampTime(d.generatedAt)}` : '';
+  }
+  function monthNav() {
+    const ms = months(), i = ms.indexOf(S.month);
+    return `<div class="mnav"><h2>${ym(S.month)}</h2><div class="arrows">
+      <button data-mv="-1" ${i <= 0 ? 'disabled' : ''} aria-label="이전 달">‹</button>
+      <button data-mv="today" aria-label="오늘">오늘</button>
+      <button data-mv="1" ${i >= ms.length - 1 ? 'disabled' : ''} aria-label="다음 달">›</button></div></div>`;
+  }
+  function weekChips(ws) {
+    return `<div class="chips">${ws.map((w, i) => {
+      const p = weekPlan(ws, i);
+      const dot = p.state === 'ok' ? 'ok' : p.state === 'miss' ? 'miss' : p.state === 'now' ? 'now' : '';
+      return `<button class="chip" data-wk="${i}" aria-pressed="${i === S.weekIdx}"><b><i class="${dot}"></i>${weekNo(w)}주차</b><span>${md(w.start)}~${md(w.end)}</span></button>`;
+    }).join('')}</div>`;
   }
 
   function render() {
     renderStamp();
     if (!S.data) return;
-    const months = monthsList();
-    if (!S.month || !months.includes(S.month)) pickDefault();
-    const { w, until, ws } = current();
-    const basisTxt = S.mode === 'week'
-      ? `${ym(S.month)} ${weekNo(w)}주차 · ${md(w.end)}까지 기준`
-      : `${ym(S.month)} 전체 · ${md(ws[0].start)}~${md(ws[ws.length - 1].end)}`;
-    const fc = (S.mode === 'week' ? w.hasForecast : ws.some(x => x.hasForecast));
-    main.innerHTML = `
-      <div class="period">
-        <div class="month-sel"><select id="selMonth" aria-label="조회 월">${months.map(m => `<option value="${m}" ${m === S.month ? 'selected' : ''}>${ym(m)}</option>`).join('')}</select></div>
-        <div class="seg" role="group" aria-label="보기 단위">
-          <button data-mode="week" aria-pressed="${S.mode === 'week'}">주간</button>
-          <button data-mode="month" aria-pressed="${S.mode === 'month'}">월간</button>
-        </div>
-      </div>
-      ${S.mode === 'week' ? `<div class="week-row"><label for="selWeek">조회 주차</label>
-        <select class="select" id="selWeek">${ws.map((x, i) => `<option value="${i}" ${x === w ? 'selected' : ''}>${weekNo(x)}주차 · ${md(x.start)}–${md(x.end)}${x.hasForecast ? ' (예상 포함)' : ''}</option>`).join('')}</select></div>` : ''}
-      <div class="tabs" role="tablist">
-        ${[['summary', '정산 요약'], ['fixed', '고정비 현황'], ['pay', '지급 기록']].map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${t}</button>`).join('')}
-      </div>
-      <div class="basis">${basisTxt} ${fc ? '<span class="badge warn">예상 입력 포함</span>' : '<span class="badge">입력된 수입 기준</span>'}</div>
-      <div id="tabBody"></div>`;
-    const body = $('#tabBody');
-    if (S.tab === 'summary') body.innerHTML = viewSummary(w, until, ws);
-    else if (S.tab === 'fixed') body.innerHTML = viewFixed(w, until);
-    else body.innerHTML = viewPay(w);
+    if (!S.month || !months().includes(S.month)) pickDefault();
+    const ws = weeksOf(S.month);
+    if (S.weekIdx >= ws.length) S.weekIdx = ws.length - 1;
+    let html = monthNav();
+    if (S.tab === 'week') html += weekChips(ws) + viewWeek(ws, S.weekIdx);
+    else if (S.tab === 'month') html += viewMonth(S.month);
+    else if (S.tab === 'fixed') html += viewFixed(S.month);
+    else html += viewPay(S.month);
+    main.innerHTML = html;
+    renderTabbar();
     bind();
   }
 
-  function viewSummary(w, until, ws) {
-    const done = w.remain <= 0;
-    const pct = Math.max(0, Math.min(100, w.target ? (w.monthCum / w.target) * 100 : 100));
-    const p = paid(S.month, until);
-    const fx = fixedStatus(S.month, w, until);
-    const isWeek = S.mode === 'week';
-    const arSend = isWeek ? w.arUnpaid : Math.max(w.arTotal - p.ar, 0);
-    const sjSend = isWeek ? w.sjUnpaid : Math.max(w.sjTotal - p.sj, 0);
-    const monthEndBadge = (w.chargeDone && w.tollDone) ? '<span class="badge ok">실비 반영</span>' : '<span class="badge">예상액</span>';
-
-    let html = `
-      <section class="card hero ${done ? 'done' : ''}">
-        <div class="eyebrow">이번 달 목표</div>
-        <div class="title">${done ? '필요한 금액을 모두 벌었습니다' : '앞으로 더 벌면 되는 금액'}</div>
-        <div class="big num">${done ? '+' + won(w.monthCum - w.target) : won(w.remain)}<small>원</small></div>
-        ${done ? '<div class="eyebrow">필요 금액을 넘은 수입 · 6:4로 나눕니다</div>' : ''}
-        <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
-        <div class="pair">
-          <div><span>이번 달 수입</span><b class="num">${won(w.monthCum)}<small>원</small></b></div>
-          <div><span>필요한 총금액</span><b class="num">${won(w.target)}<small>원</small></b></div>
-        </div>
-        <div class="foot-note">전월 이월금 + 고정비 + 충전비 + 톨비 기준 · 달성률 ${(w.rate * 100).toFixed(1)}%</div>
-      </section>
-
-      <div class="section-title"><h2>${isWeek ? '이번 주 보내면 되는 금액' : '이번 달 남은 지급액'}</h2><small>금액을 누르면 상세 확인</small></div>
-      <div class="people">
-        ${personCard('ar', '강아라', arSend, isWeek ? '배분 항목 보기' : `받을 돈 ${won(w.arTotal)}원 중`)}
-        ${personCard('sj', '김성진', sjSend, isWeek ? '배분 항목 보기' : `받을 돈 ${won(w.sjTotal)}원 중`)}
-      </div>
-      <p class="note">${isWeek ? '이전에 배분됐지만 아직 보내지 않은 금액도 포함합니다.' : '이번 달 받을 돈에서 지급기록에 입력한 송금액을 뺀 금액입니다.'}</p>
-
-      <section class="card" style="margin-top:18px">
-        <div class="card-head"><h3>이번 달 고정비 지급 현황</h3><button class="link" data-goto="fixed">항목 보기 ›</button></div>
-        ${['ar', 'sj'].map(who => {
-          const f = fx[who]; const pc = f.need ? Math.min(100, f.paid / f.need * 100) : 100;
-          return `<div class="prog-row"><div class="h"><span>${who === 'ar' ? '강아라' : '김성진'}</span>${statusBadge(f.paid, f.need)}</div>
-          <div class="track ${who}"><i style="width:${pc.toFixed(1)}%"></i></div>
-          <div class="f"><span>지급 ${won(f.paid)}원 / 필요 ${won(f.need)}원</span><span>${won(f.remain)}원 남음</span></div></div>`;
-        }).join('')}
-      </section>
-
-      <section class="card">
-        <div class="card-head"><h3>월말 비용과 수입 배분</h3>${monthEndBadge}</div>
-        <div class="kv"><span>충전비 → 김성진</span><b class="num">${won(w.sjChargePay)}<small>원</small></b></div>
-        <div class="kv"><span>톨비 → 강아라</span><b class="num">${won(w.arTollPay)}<small>원</small></b></div>
-        <div class="kv"><span>남은 수입 6:4 · 김성진</span><b class="num">${won(w.sjProfitCum)}<small>원</small></b></div>
-        <div class="kv"><span>남은 수입 6:4 · 강아라</span><b class="num">${won(w.arProfitCum)}<small>원</small></b></div>
-        <div class="callout">고정비 지급 후 충전비·톨비를 정산하고, 최종 남은 수입을 김성진 60% · 강아라 40%로 나눕니다.${w.note ? '<br>' + esc(w.note) : ''}</div>
-        <p class="note">실제 송금 여부는 지급기록을 기준으로 표시합니다.</p>
-      </section>`;
-
-    if (isWeek) {
-      const days = S.data.daily.filter(d => d.d >= w.start && d.d <= w.end && (d.point || d.cash || d.acct || d.supply || d.etc));
-      html += `
-      <section class="card">
-        <div class="card-head"><h3>이번 주 수입과 비용</h3>${w.hasForecast ? '<span class="badge warn">예상 포함</span>' : '<span class="badge">실적</span>'}</div>
-        <div class="kv"><span>주간 총수입</span><b class="num">${won(w.income)}<small>원</small></b></div>
-        <div class="kv sub"><span>포인트 · 현금 · 계좌</span><b class="num">${won(w.inPoint)} · ${won(w.inCash)} · ${won(w.inAcct)}</b></div>
-        <div class="kv sub"><span>용품 · 기타지출</span><b class="num">−${won(w.costGeneral)}</b></div>
-        ${(w.charge || w.toll) ? `<div class="kv sub"><span>월말 충전비 · 톨비 차감</span><b class="num">−${won(w.charge + w.toll)}</b></div>` : ''}
-        <div class="kv total"><span>정산 대상 금액</span><b class="num">${won(w.net)}<small>원</small></b></div>
-        ${days.length ? `<details class="order"><summary>일별 보기 (${days.length}일)</summary><div class="days">${days.map(d => {
-          const inc = d.point + d.cash + d.acct; const cost = d.supply + d.etc;
-          return `<div class="day"><span class="d">${md(d.d)} (${'일월화수목금토'[new Date(d.d + 'T00:00:00').getDay()]})${d.kind === '예상' ? ' <span class="badge warn">예상</span>' : ''}</span><span class="num">${won(inc)}원${cost ? ` <small style="color:var(--muted)">비용 ${won(cost)}</small>` : ''}</span></div>`;
-        }).join('')}</div></details>` : ''}
-      </section>`;
+  // ---------- 이번 주 ----------
+  function viewWeek(ws, i) {
+    const w = ws[i], p = weekPlan(ws, i);
+    const fc = w.hasForecast ? '<span class="badge warn">예상 포함</span>' : '';
+    const monthDone = w.remain <= 0 && w.target > 0;
+    let hero;
+    if (p.state === 'ok' || p.state === 'miss') {
+      hero = `<div class="eyebrow">${weekNo(w)}주차 결과 ${fc}</div>
+        <div class="big num">${won(p.got)}<small>원</small></div>
+        <div class="sub">주 목표 ${won(p.need)}원 · ${p.got >= p.need ? '달성 ✓' : won(p.need - p.got) + '원 부족'}</div>`;
+    } else if (monthDone) {
+      hero = `<div class="eyebrow">이번 달 필요한 돈은 다 모였어요</div>
+        <div class="big num">+${won(w.monthCum - w.target)}<small>원</small></div>
+        <div class="sub">지금부터 버는 돈은 김성진 60% · 강아라 40%로 나눕니다</div>`;
     } else {
-      html += `
-      <section class="card">
-        <div class="card-head"><h3>주별 흐름</h3></div>
-        <table class="tbl num"><thead><tr><th>기간</th><th>주간 수입</th><th>월 누적</th><th>아라 남음</th><th>성진 남음</th></tr></thead>
-        <tbody>${ws.map(x => `<tr><td>${md(x.start)}~${md(x.end)}${x.hasForecast ? '<span style="color:var(--warn)">*</span>' : ''}</td><td>${won(x.income)}</td><td>${won(x.monthCum)}</td><td class="t-ar">${won(x.arUnpaid)}</td><td class="t-sj">${won(x.sjUnpaid)}</td></tr>`).join('')}</tbody></table>
-        <p class="note">남음 = 각 정산주 종료일 기준 아직 보내지 않은 금액입니다. <span style="color:var(--warn)">*</span> 예상 입력 포함 주.</p>
-      </section>`;
+      hero = `<div class="eyebrow">${weekNo(w)}주차에 더 벌어야 할 돈 ${fc}</div>
+        <div class="big num">${won(p.short)}<small>원</small></div>
+        <div class="sub">${p.daysLeft ? `남은 ${p.daysLeft}일 · 하루 ${won(p.perDay)}원씩` : '이번 주 마감'}</div>`;
     }
-    html += `<details class="order"><summary>정산 순서 확인</summary><ol>
-      <li>주간 수입에서 용품·기타지출을 바로 빼고, 충전비·톨비는 월말 주에 한 번 뺍니다.</li>
-      <li>강아라 이월금 + 고정비를 먼저 채웁니다.</li>
-      <li>김성진 이월금 + 고정비를 채웁니다.</li>
-      <li>충전비는 김성진, 톨비는 강아라에게 지급합니다.</li>
-      <li>남은 수입을 김성진 60% · 강아라 40%로 나눕니다.</li></ol></details>`;
-    return html;
+    const days = [];
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(w.start, k);
+      const r = S.data.daily.find(x => x.d === d);
+      days.push({ d, v: r ? dayIncome(r) : 0, fc: r && r.kind === '예상' && dayIncome(r) > 0 });
+    }
+    const goal = S.data.dailyGoal;
+    const maxV = Math.max(goal || 0, ...days.map(x => x.v), 1);
+    const t = todayISO();
+    const bars = `<div class="days">${goal ? `<div class="goal-line" style="bottom:${(goal / maxV * 100 * 0.78 + 14).toFixed(1)}%"><span>일 목표 ${man(goal)}만</span></div>` : ''}
+      ${days.map(x => `<div class="day ${x.d === t ? 'today' : ''}"><span class="v">${x.v ? man(x.v) : ''}</span><div class="b ${x.v ? (x.fc ? 'fc' : '') : 'zero'}" style="height:${(x.v / maxV * 78).toFixed(1)}%"></div><span class="l">${DOW[new Date(x.d + 'T00:00:00').getDay()]}</span></div>`).join('')}</div>`;
+    const sendAr = w.arUnpaid, sendSj = w.sjUnpaid;
+    return `
+      <section class="hero">
+        ${hero}
+        <div class="bar"><i style="width:${pct(p.got, p.need).toFixed(1)}%"></i></div>
+        <div class="row"><span>이번 주 번 돈 <b class="num">${won(p.got)}</b></span><span>주 목표 <b class="num">${won(p.need)}</b></span></div>
+        <div class="grid3">
+          <div><span>이달 누적</span><b class="num">${won(w.monthCum)}</b></div>
+          <div><span>이달 필요</span><b class="num">${won(w.target)}</b></div>
+          <div><span>이달 남은 돈</span><b class="num">${won(w.remain)}</b></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="ch"><h3>요일별 운행 수입</h3><small>단위 만원${days.some(x => x.fc) ? ' · 빗금 = 예상' : ''}</small></div>
+        ${bars}
+        <div class="note">용품·기타 ${won(w.costGeneral)}원${w.charge + w.toll ? ` · 월말 충전·톨비 ${won(w.charge + w.toll)}원` : ''} 차감 → 정산 대상 <b>${won(w.net)}원</b></div>
+      </section>
+
+      <div class="sec">이번 주 보낼 돈 <span style="font-weight:500">· ${md(w.end)}까지 송금 기준</span></div>
+      <div class="people">${personCard('ar', sendAr, w)}${personCard('sj', sendSj, w)}</div>
+      <p class="note">아직 안 보낸 고정비·충전비·톨비·배분금을 모두 포함한 금액입니다. 누르면 구성을 볼 수 있어요.</p>
+      <details class="order"><summary>주 목표는 이렇게 계산해요</summary><ol>
+        <li>이번 주 시작 전까지 이달에 더 필요했던 돈: ${won(p.remainBefore)}원</li>
+        <li>이달 남은 주 수(이번 주 포함): ${p.left}주</li>
+        <li>나눈 값을 천원 단위로 올림 → 주 목표 ${won(p.need)}원</li>
+        <li>이달 필요한 돈 = 전월 미송금 + 두 사람 고정비 + 충전비 + 톨비 (엑셀 주간정산 기준)</li></ol></details>`;
+  }
+  function personCard(who, amt, w) {
+    const total = w[who + 'Total'], p = total - amt;
+    return `<button class="person ${who}" data-person="${who}"><div class="who"><span class="av ${who}">${NAME[who][1]}</span>${NAME[who]}</div>
+      <div class="amt num">${won(amt)}<small class="u">원</small></div>
+      <div class="hint">${amt > 0 ? '보낼 돈' : '모두 보냄 ✓'}</div>
+      <div class="mini ${who}"><i style="width:${pct(Math.max(p, 0), total).toFixed(1)}%"></i></div></button>`;
   }
 
-  function personCard(who, name, amt, hint) {
-    return `<button class="person ${who}" data-person="${who}"><div class="who"><span class="av ${who}">${name[1]}</span>${name}<span class="chev">›</span></div>
-      <div class="amt num">${won(amt)}<small>원</small></div><div class="hint">${esc(hint)}</div></button>`;
+  // ---------- 이번 달 ----------
+  function viewMonth(m) {
+    const f = monthFlow(m), lw = f.lw, p = paid(m, null);
+    const md0 = S.data.daily.filter(d => d.d.slice(0, 7) === m);
+    const workDays = md0.filter(d => dayIncome(d) > 0);
+    const calInc = workDays.reduce((a, d) => a + dayIncome(d), 0);
+    const parts = [
+      ['운영비(용품·기타)', f.general, 'var(--faint)'], ['충전·톨비', f.endCost, 'var(--warn)'],
+      ['강아라 고정비', f.arGot, 'var(--ar)'], ['김성진 고정비', f.sjGot, 'var(--sj)'], ['남은 돈(6:4)', f.rest, 'var(--ok)']
+    ];
+    const base = Math.max(f.income, f.general + f.endCost + f.arNeed + f.sjNeed, 1);
+    const flowBar = `<div class="flow">${parts.map(([, v, c]) => v > 0 ? `<i style="width:${(v / base * 100).toFixed(2)}%;background:${c}"></i>` : '').join('')}</div>`;
+    const people = ['ar', 'sj'].map(who => {
+      const total = lw[who + 'Total'], pp = p[who], left = Math.max(total - pp, 0);
+      return `<div class="card" style="margin:0"><div class="who" style="display:flex;gap:6px;align-items:center;font-weight:800"><span class="av ${who}">${NAME[who][1]}</span>${NAME[who]}</div>
+        <div class="kv" style="padding:8px 0 2px"><span style="color:var(--muted);font-size:12.5px">받을 돈</span><b class="num">${won(total)}</b></div>
+        <div class="kv" style="padding:2px 0"><span style="color:var(--muted);font-size:12.5px">보낸 돈</span><b class="num">${won(pp)}</b></div>
+        <div class="mini ${who}"><i style="width:${pct(pp, total).toFixed(1)}%"></i></div>
+        <div style="margin-top:8px;font-size:13px;font-weight:800;color:var(--${who})">${left ? '남은 ' + won(left) + '원' : '모두 보냄 ✓'}</div></div>`;
+    }).join('');
+    // 달력
+    const first = new Date(m + '-01T00:00:00'), dim = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const goal = S.data.dailyGoal, t = todayISO();
+    let cal = '<div class="cal">' + [...DOW].map(x => `<div class="h">${x}</div>`).join('');
+    for (let k = 0; k < first.getDay(); k++) cal += '<div class="cell blank"></div>';
+    for (let d = 1; d <= dim; d++) {
+      const iso = m + '-' + String(d).padStart(2, '0');
+      const r = S.data.daily.find(x => x.d === iso); const v = r ? dayIncome(r) : 0;
+      const a = goal ? Math.min(v / goal, 1.4) / 1.4 : (v ? 0.7 : 0);
+      const bg = v ? `background:color-mix(in srgb, var(--pri) ${Math.round(18 + a * 62)}%, var(--card))` : '';
+      cal += `<div class="cell ${r && r.kind === '예상' && v ? 'fc' : ''} ${iso === t ? 'today' : ''}" style="${bg}"><span>${d}</span><b>${v ? man(v) : ''}</b></div>`;
+    }
+    cal += '</div>';
+    const wkRows = f.ws.map((w, i) => { const pl = weekPlan(f.ws, i);
+      return `<div class="wk" data-gowk="${i}"><span class="n">${weekNo(w)}주</span><span style="color:var(--muted)">${md(w.start)}~${md(w.end)}${w.hasForecast ? ' · 예상' : ''}</span>
+        <span class="r num"><b>${won(w.income)}</b><small>목표 ${won(pl.need)} ${w.income >= pl.need && pl.need ? '✓' : ''}</small></span></div>`; }).join('');
+    return `
+      <section class="hero">
+        <div class="eyebrow">${ym(m)} 운행 수입 ${f.ws.some(w => w.hasForecast) ? '· 예상 포함' : ''}</div>
+        <div class="big num">${won(f.income)}<small>원</small></div>
+        <div class="sub">${f.shortage ? `필요한 돈까지 ${won(f.shortage)}원 부족` : `필요한 돈 ${won(lw.target)}원 달성 ✓`}</div>
+        <div class="bar"><i style="width:${pct(f.income, lw.target).toFixed(1)}%"></i></div>
+        <div class="grid3">
+          <div><span>운행일</span><b class="num">${workDays.length}일</b></div>
+          <div><span>하루 평균</span><b class="num">${workDays.length ? won(calInc / workDays.length) : 0}</b></div>
+          <div><span>최고일</span><b class="num">${workDays.length ? won(Math.max(...workDays.map(dayIncome))) : 0}</b></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="ch"><h3>이달 번 돈은 이렇게 나뉘어요</h3>${f.excelSplit ? '<span class="badge ok">월말 확정</span>' : '<span class="badge warn">진행 중</span>'}</div>
+        ${flowBar}
+        <div class="legend">
+          ${parts.map(([k, v, c]) => `<div class="lg"><span class="k"><i style="background:${c}"></i>${k}</span><b class="num">${won(v)}</b></div>`).join('')}
+          ${f.rest ? `<div class="lg sub"><span>→ 김성진 60%</span><span class="num">${won(f.sjP)}</span></div><div class="lg sub"><span>→ 강아라 40%</span><span class="num">${won(f.arP)}</span></div>` : ''}
+          ${f.shortage ? `<div class="lg"><span class="k" style="color:var(--bad)"><i style="background:var(--bad)"></i>아직 못 채운 돈</span><b class="num" style="color:var(--bad)">${won(f.shortage)}</b></div>` : ''}
+        </div>
+        <p class="note">순서: 운영비 → 강아라 고정비 → 김성진 고정비 → 남은 돈 6:4. ${f.excelSplit ? '' : '배분은 월말에 확정되며, 지금 값은 현재 입력 기준 예상입니다.'}</p>
+      </section>
+
+      <div class="sec">각자 받을 돈</div>
+      <div class="people">${people}</div>
+
+      <section class="card" style="margin-top:12px">
+        <div class="ch"><h3>운행 달력</h3><small>만원${goal ? ` · 진할수록 일 목표(${man(goal)}만) 이상` : ''}</small></div>
+        ${cal}
+      </section>
+      <section class="card"><div class="ch"><h3>주별 수입</h3><small>목표는 앱 계산</small></div>${wkRows}</section>`;
+  }
+
+  // ---------- 고정비 ----------
+  function viewFixed(m) {
+    const ws = weeksOf(m), lw = ws[ws.length - 1];
+    const fx = fixedStatus(m, Object.assign({}, lw, { arCarry: ws[0].arCarry, sjCarry: ws[0].sjCarry }), null);
+    const sum = ['ar', 'sj'].map(who => { const f = fx[who];
+      return `<div class="card" style="margin:0"><div style="display:flex;justify-content:space-between;align-items:center"><span class="badge ${who}">${NAME[who]}</span>${statusBadge(f.paid, f.need)}</div>
+        <div style="font-size:22px;font-weight:900;margin:10px 0 2px" class="num">${won(f.need - f.paid)}<small class="u">원</small></div>
+        <div style="font-size:11.5px;color:var(--muted)">남음 · 필요 ${won(f.need)} 중 ${won(f.paid)} 지급</div>
+        <div class="mini ${who}"><i style="width:${pct(f.paid, f.need).toFixed(1)}%"></i></div></div>`; }).join('');
+    const whos = S.fxWho === 'all' ? ['ar', 'sj'] : [S.fxWho];
+    const lists = whos.map(who => `<section class="card"><div class="ch"><h3>${NAME[who]} 고정비</h3><small>${fx[who].list.length}개 · 위에서부터 지급</small></div>
+      ${fx[who].list.map(it => `<div class="item"><span class="nm">${esc(it.name)}</span><span class="am num">${won(it.amt)}</span>
+        <span class="meta">${it.carry ? '전월에서 넘어온 금액' : (it.left === 0 ? '<b style="color:var(--pri)">이번 달 마지막</b>' : `${it.left}회 남음 · ${it.end.slice(0, 7).replace('-', '.')}까지`)}</span>
+        <span class="st">${it.remain <= 0 ? '<span class="badge ok">✓ 지급</span>' : it.paid ? `<span class="badge warn">${won(it.remain)} 남음</span>` : '<span class="badge bad">미지급</span>'}</span></div>`).join('') || '<div class="empty">이번 달 고정비가 없습니다.</div>'}
+      ${fx[who].itemSum !== fx[who].need ? `<div class="callout">항목 합계 ${won(fx[who].itemSum)}원과 엑셀 필요액 ${won(fx[who].need)}원이 다릅니다. 엑셀 '대리운전 고정비' 탭을 확인하세요.</div>` : ''}</section>`).join('');
+    return `<div class="fx-sum">${sum}</div>
+      <div class="seg">${[['all', '모두'], ['ar', '강아라'], ['sj', '김성진']].map(([k, t]) => `<button data-fx="${k}" aria-pressed="${S.fxWho === k}">${t}</button>`).join('')}</div>
+      ${lists}<p class="note">송금 기록의 금액을 이월금 → 고정비 목록 순서로 채워서 지급 여부를 표시합니다.</p>`;
+  }
+
+  // ---------- 송금 ----------
+  function viewPay(m) {
+    const list = S.data.payments.filter(p => p.month === m).sort((a, b) => a.date < b.date ? 1 : -1);
+    const ws = weeksOf(m), lw = ws[ws.length - 1], tot = paid(m, null);
+    const all = S.data.payments.slice().sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 3);
+    return `<div class="people" style="margin-bottom:12px">${['ar', 'sj'].map(who => `<div class="card" style="margin:0"><span class="badge ${who}">${NAME[who]}</span>
+        <div style="font-size:22px;font-weight:900;margin:10px 0 2px" class="num">${won(tot[who])}<small class="u">원</small></div>
+        <div style="font-size:11.5px;color:var(--muted)">${ym(m)} 정산분 송금 / 받을 돈 ${won(lw[who + 'Total'])}</div>
+        <div class="mini ${who}"><i style="width:${pct(tot[who], lw[who + 'Total']).toFixed(1)}%"></i></div></div>`).join('')}</div>
+      <section class="card"><div class="ch"><h3>${ym(m)} 정산분 송금 기록</h3><small>${list.length}건</small></div>
+        ${list.length ? list.map(p => `<div class="pay"><span class="d">${md(p.date)}</span><span class="amts num">${p.ar ? `<span class="badge ar">아라 ${won(p.ar)}</span> ` : ''}${p.sj ? `<span class="badge sj">성진 ${won(p.sj)}</span>` : ''}</span>${p.memo ? `<span class="memo">${esc(p.memo)}</span>` : ''}</div>`).join('') : '<div class="empty">아직 이 달 정산분 송금 기록이 없습니다.</div>'}
+      </section>
+      ${!list.length && all.length ? `<section class="card"><div class="ch"><h3>최근 송금</h3></div>${all.map(p => `<div class="pay"><span class="d">${md(p.date)}</span><span class="amts num">${p.ar ? `<span class="badge ar">아라 ${won(p.ar)}</span> ` : ''}${p.sj ? `<span class="badge sj">성진 ${won(p.sj)}</span>` : ''}</span><span class="memo">${ym(p.month)} 정산분${p.memo ? ' · ' + esc(p.memo) : ''}</span></div>`).join('')}</section>` : ''}
+      <p class="note">엑셀 '지급기록' 탭에 입력한 실제 송금입니다. 정산월 기준으로 묶어 보여줍니다.</p>`;
   }
 
   function personSheet(who) {
-    const { w, until } = current();
-    const p = paid(S.month, until)[who];
+    const ws = weeksOf(S.month), w = ws[S.weekIdx];
+    const p = paid(S.month, w.end)[who];
     const fixed = w[who + 'Fixed'], carry = w[who + 'Carry'] || 0;
-    const cost = who === 'sj' ? w.sjChargePay : w.arTollPay;
-    const profit = who === 'sj' ? w.sjProfitCum : w.arProfitCum;
-    const total = w[who + 'Total'];
-    const calc = fixed + cost + profit;
-    const name = who === 'sj' ? '김성진' : '강아라';
-    const excel = S.mode === 'week' ? w[who + 'Unpaid'] : Math.max(total - p, 0);
+    const cost = who === 'sj' ? w.sjChargePay : w.arTollPay, profit = who === 'sj' ? w.sjProfitCum : w.arProfitCum;
     openSheet(`<button class="close" data-close aria-label="닫기">✕</button><div class="grab"></div>
-      <h3>${name} 받을 돈</h3><p class="note" style="margin:0 0 12px">${ym(S.month)} · ${S.mode === 'week' ? md(w.end) + '까지 기준' : '월 전체'}</p>
-      ${carry ? `<div class="kv"><span>전월 이월금</span><b class="num">${won(carry)}<small>원</small></b></div>` : ''}
-      <div class="kv"><span>고정비</span><b class="num">${won(fixed)}<small>원</small></b></div>
-      <div class="kv"><span>${who === 'sj' ? '충전비' : '톨비'}</span><b class="num">${won(cost)}<small>원</small></b></div>
-      <div class="kv"><span>남은 수입 배분 (${who === 'sj' ? '60%' : '40%'})</span><b class="num">${won(profit)}<small>원</small></b></div>
-      <div class="kv total"><span>이번 달 받을 돈</span><b class="num">${won(total)}<small>원</small></b></div>
-      <div class="kv"><span>이미 보낸 금액</span><b class="num">−${won(p)}<small>원</small></b></div>
-      <div class="kv total"><span><b>보내면 되는 금액</b></span><b class="num" style="color:var(--${who})">${won(excel)}<small>원</small></b></div>
-      ${calc + carry !== total ? `<div class="callout">항목 합계(${won(calc + carry)}원)와 엑셀 받을 돈(${won(total)}원)이 다릅니다. 엑셀 값을 우선 표시합니다.</div>` : ''}
-      ${S.mode === 'week' && total - p !== excel ? `<div class="callout">보내면 되는 금액은 엑셀 주간정산의 누적 배정·지급 기준 값입니다.</div>` : ''}
-      <div class="callout">${esc(w.status || '')}${w.hasForecast ? ' · 예상 입력이 포함되어 실제 운행 후 달라질 수 있습니다.' : ''}</div>`);
-  }
-
-  function viewFixed(w, until) {
-    const fx = fixedStatus(S.month, w, until);
-    let rows = [...fx.ar.list, ...fx.sj.list];
-    const total = rows.length;
-    if (S.fOwner !== 'all') rows = rows.filter(r => r.who === S.fOwner);
-    if (S.fStatus === 'unpaid') rows = rows.filter(r => r.remain > 0);
-    if (S.fStatus === 'done') rows = rows.filter(r => r.remain <= 0);
-    const mismatch = ['ar', 'sj'].filter(k => fx[k].mismatch);
-    return `
-      <div class="section-title" style="margin-top:6px"><h2>어떤 고정비가 지급됐나요?</h2><small>${total}개 항목</small></div>
-      <p class="note" style="margin:-4px 2px 12px">지급기록의 송금액을 이월금부터, 고정비 목록 위쪽 항목부터 차례로 채워 표시합니다.</p>
-      <div class="filters">
-        <select class="select" id="fOwner"><option value="all">두 사람 모두</option><option value="ar" ${S.fOwner === 'ar' ? 'selected' : ''}>강아라</option><option value="sj" ${S.fOwner === 'sj' ? 'selected' : ''}>김성진</option></select>
-        <select class="select" id="fStatus"><option value="all">전체</option><option value="unpaid" ${S.fStatus === 'unpaid' ? 'selected' : ''}>남은 항목</option><option value="done" ${S.fStatus === 'done' ? 'selected' : ''}>지급 완료</option></select>
-      </div>
-      <section class="card">${rows.length ? rows.map(r => `
-        <div class="item"><div class="t"><div><div class="owner">${r.who === 'ar' ? '강아라' : '김성진'}${r.carry ? ' · 이월' : ''}</div><div class="name">${esc(r.name)}</div></div>${statusBadge(r.paid, r.amt)}</div>
-        <div class="m"><span>필요 ${won(r.amt)}원</span><span>지급 ${won(r.paid)}원</span></div>
-        <div class="m"><b>${r.remain > 0 ? won(r.remain) + '원 남음' : '완료'}</b><span>${r.carry ? '' : esc(md(r.start)) + ' ~ ' + esc(r.end.slice(0, 7).replace('-', '.'))}</span></div></div>`).join('') : '<div class="empty">조건에 맞는 항목이 없습니다.</div>'}
-      </section>
-      <section class="card">
-        <div class="kv"><span>강아라 고정비</span><b class="num">${won(fx.ar.paid)} / ${won(fx.ar.need)}<small>원</small></b></div>
-        <div class="kv"><span>김성진 고정비</span><b class="num">${won(fx.sj.paid)} / ${won(fx.sj.need)}<small>원</small></b></div>
-        ${mismatch.length ? `<div class="callout">항목 합계가 엑셀 필요액과 다릅니다(${mismatch.map(k => k === 'ar' ? '강아라' : '김성진').join(', ')}). 엑셀의 대리운전 고정비 탭을 확인해 주세요.</div>` : ''}
-      </section>`;
-  }
-
-  function viewPay(w) {
-    const list = S.data.payments.filter(p => p.month === S.month).sort((a, b) => a.date < b.date ? 1 : -1);
-    const tot = paid(S.month, null);
-    return `
-      <div class="section-title" style="margin-top:6px"><h2>실제로 보낸 금액</h2><small>${ym(S.month)} 정산분</small></div>
-      <section class="card">
-        <div class="kv"><span>강아라 지급 합계</span><b class="num">${won(tot.ar)}<small>원</small></b></div>
-        <div class="kv"><span>김성진 지급 합계</span><b class="num">${won(tot.sj)}<small>원</small></b></div>
-      </section>
-      <p class="note" style="margin-top:-4px;margin-bottom:12px">엑셀 지급기록에 입력한 내역입니다. 이번 달 정산분 전체를 표시하며, 위 주간 지급액은 선택 주차까지의 기록만 반영합니다.</p>
-      <section class="card">${list.length ? `<table class="tbl num"><thead><tr><th>송금일</th><th>강아라</th><th>김성진</th></tr></thead><tbody>
-        ${list.map(p => `<tr><td>${md(p.date)}${p.memo ? `<br><small style="color:var(--muted)">${esc(p.memo)}</small>` : ''}</td><td class="t-ar">${won(p.ar)}</td><td class="t-sj">${won(p.sj)}</td></tr>`).join('')}
-        </tbody></table>` : '<div class="empty">이번 달 정산분의 지급기록이 없습니다.</div>'}</section>`;
+      <h3>${NAME[who]}에게 보낼 돈</h3><p class="note" style="margin:0 0 10px">${ym(S.month)} · ${md(w.end)}까지 송금 기준</p>
+      ${carry ? `<div class="kv"><span>전월 미송금</span><b class="num">${won(carry)}</b></div>` : ''}
+      <div class="kv"><span>고정비</span><b class="num">${won(fixed)}</b></div>
+      <div class="kv"><span>${who === 'sj' ? '충전비' : '톨비'} ${w.chargeDone && w.tollDone ? '' : '(예상)'}</span><b class="num">${won(cost)}</b></div>
+      <div class="kv"><span>남은 돈 배분 ${who === 'sj' ? '60%' : '40%'}</span><b class="num">${won(profit)}</b></div>
+      <div class="kv total"><span>이달 받을 돈</span><b class="num">${won(w[who + 'Total'])}</b></div>
+      <div class="kv"><span>이미 보낸 돈</span><b class="num">−${won(p)}</b></div>
+      <div class="kv total"><span>지금 보낼 돈</span><b class="num" style="color:var(--${who})">${won(w[who + 'Unpaid'])}원</b></div>
+      ${w.hasForecast ? '<div class="callout">예상 입력이 포함되어 실제 운행 후 달라질 수 있습니다.</div>' : ''}`);
+    $('#sheet').querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheet);
   }
 
   function pickDefault() {
-    const t = todayISO();
-    const ws = S.data.weeks;
-    let w = ws.find(x => x.start <= t && x.end >= t) || [...ws].reverse().find(x => x.start <= t) || ws[0];
-    S.month = w.month;
-    S.weekIdx = weeksOf(w.month).indexOf(w);
+    const t = todayISO(), all = S.data.weeks;
+    const w = all.find(x => x.start <= t && x.end >= t) || [...all].reverse().find(x => x.start <= t) || all[0];
+    S.month = w.month; S.weekIdx = weeksOf(w.month).indexOf(w);
+  }
+
+  const TABS = [['week', '이번 주', '<path d="M4 6h16M4 12h10M4 18h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>'],
+    ['month', '이번 달', '<rect x="4" y="5" width="16" height="15" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M4 10h16M9 3v4M15 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'],
+    ['fixed', '고정비', '<path d="M5 7h14v12H5zM9 7V5h6v2" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><path d="M9 12l2 2 4-4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'],
+    ['pay', '송금', '<path d="M4 12h13M13 7l5 5-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>']];
+  function renderTabbar() {
+    let tb = $('#tabbar');
+    if (!tb) { tb = document.createElement('nav'); tb.id = 'tabbar'; tb.className = 'tabbar'; document.body.appendChild(tb); }
+    tb.innerHTML = '<div class="in">' + TABS.map(([k, t, ic]) => `<button data-tab="${k}" aria-selected="${S.tab === k}"><svg viewBox="0 0 24 24">${ic}</svg>${t}</button>`).join('') + '</div>';
+    tb.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; store.set(LS.view, JSON.stringify({ tab: S.tab })); render(); window.scrollTo({ top: 0 }); });
   }
 
   function bind() {
-    $('#selMonth').onchange = e => { S.month = e.target.value; const ws = weeksOf(S.month); const t = todayISO(); const i = ws.findIndex(x => x.start <= t && x.end >= t); S.weekIdx = i >= 0 ? i : 0; render(); };
-    const sw = $('#selWeek'); if (sw) sw.onchange = e => { S.weekIdx = +e.target.value; render(); };
-    main.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { S.mode = b.dataset.mode; store.set(LS.view, JSON.stringify({ mode: S.mode })); render(); });
-    main.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); });
-    main.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { S.tab = b.dataset.goto; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    main.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
+      if (b.dataset.mv === 'today') { pickDefault(); return render(); }
+      const ms = months(), i = ms.indexOf(S.month) + (+b.dataset.mv);
+      if (ms[i]) { S.month = ms[i]; const ws = weeksOf(S.month), t = todayISO(); const k = ws.findIndex(x => x.start <= t && x.end >= t); S.weekIdx = k >= 0 ? k : 0; render(); }
+    });
+    main.querySelectorAll('[data-wk]').forEach(b => b.onclick = () => { S.weekIdx = +b.dataset.wk; render(); });
+    main.querySelectorAll('[data-gowk]').forEach(b => b.onclick = () => { S.weekIdx = +b.dataset.gowk; S.tab = 'week'; render(); window.scrollTo({ top: 0 }); });
     main.querySelectorAll('[data-person]').forEach(b => b.onclick = () => personSheet(b.dataset.person));
-    const fo = $('#fOwner'); if (fo) fo.onchange = e => { S.fOwner = e.target.value; render(); };
-    const fs = $('#fStatus'); if (fs) fs.onchange = e => { S.fStatus = e.target.value; render(); };
+    main.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => { S.fxWho = b.dataset.fx; render(); });
   }
 
   // ---------- 시트(하단 패널) ----------

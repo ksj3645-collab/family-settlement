@@ -53,6 +53,12 @@
 
     // ---- 일별 DATA ----
     const ds = sheet(SHEETS.data);
+    // 일 목표: DATA 머리글 '일 목표 대비 (7만원)'에서 금액을 읽음(없으면 null)
+    let dailyGoal = null;
+    for (let c = 0; c < 20; c++) {
+      const h = ds.s(1, c);
+      if (h.indexOf('일 목표') >= 0) { const m = h.match(/(\d+(?:\.\d+)?)\s*만\s*원/); if (m) dailyGoal = Math.round(parseFloat(m[1]) * 10000); break; }
+    }
     const daily = [];
     for (let r = 2; r <= ds.maxRow; r++) {
       const date = serialToISO(ds.n(r, 0));
@@ -139,6 +145,7 @@
       excelToday: baseDate,
       excelSavedAt: opts.fileModified || (wb.Props && wb.Props.ModifiedDate ? new Date(wb.Props.ModifiedDate).toISOString() : null),
       excludeAraMonth: '2026-09',
+      dailyGoal,
       weeks, daily, payments, fixedItems,
       warnings
     };
