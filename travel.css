@@ -127,3 +127,8 @@ button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;col
 .tv-toast.bk-big small{opacity:.8;font-size:12px}
 .bk-pop{font-size:34px;animation:bkPop .5s ease-out}
 @keyframes bkPop{0%{transform:scale(.3)}70%{transform:scale(1.2)}100%{transform:scale(1)}}
+/* Lv.15 왕관: 번쩍임 */
+.bk-crown{display:inline-block;margin-left:4px;font-size:1.15em;filter:drop-shadow(0 0 6px #ffd23f);animation:bkCrown 1.6s ease-in-out infinite}
+@keyframes bkCrown{0%,100%{transform:scale(1) rotate(-6deg);filter:drop-shadow(0 0 4px #ffd23f)}50%{transform:scale(1.18) rotate(6deg);filter:drop-shadow(0 0 14px #ffe680) brightness(1.3)}}
+.bk-lv.on b{background:linear-gradient(90deg,#ffb800,#ff5577,#7b5cff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.bk-lv.on ~ .bk-xp i{background:linear-gradient(90deg,#ffd23f,#ffb800);box-shadow:0 0 8px #ffd23f}

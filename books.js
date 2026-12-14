@@ -31,7 +31,8 @@ export const BADGES = [
   { id: 's3', icon: '🔥', t: 'b', name: '불씨', cond: '3달 연속 매달 1권 이상', test: bs => streak(bs) >= 3 },
   { id: 's6', icon: '🔥', t: 's', name: '꺼지지 않는 불', cond: '6달 연속', test: bs => streak(bs) >= 6 },
   { id: 's9', icon: '🔥', t: 'g', name: '끊지 않는 자', cond: '9달 연속', title: '끊지 않는 자', test: bs => streak(bs) >= 9 },
-  { id: 's12', icon: '👑', t: 'p', name: '1년 완주', cond: '1월부터 12월까지 매달', title: '1년 완주자', test: bs => streak(bs) >= 12 },
+  { id: 's12', icon: '🏅', t: 'p', name: '1년 완주', cond: '1월부터 12월까지 매달', title: '1년 완주자', test: bs => streak(bs) >= 12 },
+  { id: 'lv15', icon: '👑', t: 'p', name: '왕관', cond: '올해 Lv.15 달성 (15권)', title: '왕관의 독서가', test: bs => bs.length >= CROWN },
   { id: 'r5', icon: '✍', t: 'b', name: '한 줄 평론가', cond: '후기 쓴 책 5권', test: bs => notes(bs) >= 5 },
   { id: 'r15', icon: '✍', t: 's', name: '날카로운 눈', cond: '후기 쓴 책 15권', test: bs => notes(bs) >= 15 },
   { id: 'r30', icon: '🖋', t: 'g', name: '평론가', cond: '후기 쓴 책 30권', title: '평론가', test: bs => notes(bs) >= 30 },
@@ -55,13 +56,14 @@ function earnedOf(uid, yearBooks) {
   return out;
 }
 
-// ---------- 레벨: 매년 1월 1레벨부터 ----------
-// 경험치: 책 1권 100, 후기 쓰면 +30, 배지 브론즈 50·실버 100·골드 200·플래티넘 400
-// 다음 레벨까지 필요한 경험치: 200 + (지금 레벨-1)×50
-const BXP = { b: 50, s: 100, g: 200, p: 400 };
-const LVNAME = [[1, '첫 장'], [5, '독서가'], [10, '탐독가'], [15, '다독가'], [20, '책의 달인'], [30, '전설의 독서가']];
-function xpOf(uid, yb) { const mine = yb.filter(b => b.uid === uid), e = earnedOf(uid, yb); return mine.length * 100 + notes(mine) * 30 + Object.keys(e).reduce((a, k) => a + BXP[BADGES.find(g => g.id === k).t], 0); }
-function levelOf(xp) { let lv = 1, need = 200, left = xp; while (left >= need) { left -= need; lv++; need = 200 + (lv - 1) * 50; } return { lv, cur: left, need, name: LVNAME.filter(x => x[0] <= lv).pop()[1] }; }
+// ---------- 레벨: 책 1권 = 1레벨, 매년 1월 Lv.0 부터 ----------
+// Lv.15 를 달성하면 번쩍이는 왕관이 이름 옆에 붙고, 기본 보상 10만 원(부모가 바꿀 수 있음)
+const CROWN = 15;
+const LVNAME = [[0, '시작'], [1, '첫 장'], [5, '독서가'], [10, '탐독가'], [15, '왕관의 독서가'], [25, '책의 달인'], [50, '전설의 독서가']];
+function levelOf(uid, yb) { const lv = yb.filter(b => b.uid === uid).length; return { lv, name: LVNAME.filter(x => x[0] <= lv).pop()[1], crown: lv >= CROWN }; }
+const crown = on => on ? '<span class="bk-crown" title="Lv.15 왕관">👑</span>' : '';
+const DEF_REWARD = { lv15: { item: '보상', amount: 100000 } };
+const rw = id => D.rewards[id] || DEF_REWARD[id];
 
 // ---------- 상태 ----------
 const D = { books: {}, rewards: {}, payouts: {}, users: {}, ready: false, err: '' };
@@ -108,7 +110,7 @@ function draw(keep) {
 const rewardTxt = r => r ? `${esc(r.item)}${r.amount ? ' ' + won(r.amount) + '원' : ''}` : '';
 function badgeTile(g, at, firstName, me) {
   const show = at || !g.hidden, [, cls] = TIER[g.t];
-  return `<button class="bk-b ${at ? cls : 'off'}" data-badge="${g.id}" data-who="${esc(me)}"><i><span>${show ? g.icon : '?'}</span></i><b>${show ? esc(g.name) : '숨은 배지'}</b>${at && firstName === me ? '<em>최초</em>' : ''}${!at && D.rewards[g.id] ? '<u>🎁</u>' : ''}</button>`;
+  return `<button class="bk-b ${at ? cls : 'off'}" data-badge="${g.id}" data-who="${esc(me)}"><i><span>${show ? g.icon : '?'}</span></i><b>${show ? esc(g.name) : '숨은 배지'}</b>${at && firstName === me ? '<em>최초</em>' : ''}${!at && rw(g.id) ? '<u>🎁</u>' : ''}</button>`;
 }
 function firstOf(yb) { // 배지별 가족 중 처음 딴 사람
   const f = {};
@@ -123,8 +125,8 @@ function shelfView() {
   const due = isParent() ? dueRewards(yb) : [];
   const feed = [...yb].sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at)).slice(0, 30);
   return `
-  <section class="card bk-me"><div class="ch"><h3>${esc(me)} ${title ? `<span class="bk-ttl">${esc(title)}</span>` : ''}</h3><span class="badge">${year}년 ${mine.length}권</span></div>
-    ${(() => { const L = levelOf(xpOf(user.uid, yb)); return `<div class="bk-lv"><b>Lv.${L.lv}</b><span>${L.name}</span><small>${L.cur} / ${L.need} XP</small></div><div class="bk-prog bk-xp"><i style="width:${L.cur / L.need * 100}%"></i></div>`; })()}
+  <section class="card bk-me"><div class="ch"><h3>${esc(me)}${crown(levelOf(user.uid, yb).crown)} ${title ? `<span class="bk-ttl">${esc(title)}</span>` : ''}</h3><span class="badge">${year}년 ${mine.length}권</span></div>
+    ${(() => { const L = levelOf(user.uid, yb), R = rw('lv15'); return `<div class="bk-lv ${L.crown ? 'on' : ''}"><b>Lv.${L.lv}</b><span>${L.name}</span><small>${L.crown ? '👑 왕관 달성!' : `왕관까지 ${CROWN - L.lv}권${R ? ` · 🎁 ${rewardTxt(R)}` : ''}`}</small></div><div class="bk-prog bk-xp"><i style="width:${Math.min(L.lv / CROWN, 1) * 100}%"></i></div>`; })()}
     <div class="tv-sub">배지 ${cnt} / ${BADGES.length}${nextCount ? ` · 다음 권수 배지까지 ${nextCount - mine.length}권` : ''}</div>
     <div class="bk-prog"><i style="width:${cnt / BADGES.length * 100}%"></i></div>
     <div class="bk-grid">${BADGES.map(g => badgeTile(g, earned[g.id], first[g.id] && first[g.id].n, me)).join('')}</div>
@@ -139,16 +141,16 @@ function shelfView() {
   </div>
   <div class="sec">가족 책장</div>
   <div class="card">${feed.map(b => `<div class="bk-it"><div><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>
-      <div class="tv-sub"><span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}</span> ${md(b.date)}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
+      <div class="tv-sub"><span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
       ${b.uid === user.uid ? `<button class="tv-link" data-del="${esc(b.id)}">지우기</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
-  <p class="note">레벨과 배지는 매년 1월에 새로 시작합니다. 경험치: 책 1권 100 · 후기 +30 · 배지 브론즈 50 · 실버 100 · 골드 200 · 플래티넘 400. 지난해 기록은 '한 해 돌아보기'에서 볼 수 있습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
+  <p class="note">책 1권을 기록할 때마다 1레벨씩 오르고, Lv.15를 달성하면 왕관이 붙습니다. 레벨과 배지는 매년 1월에 새로 시작합니다. 지난해 기록은 '한 해 돌아보기'에서 볼 수 있습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
 }
 const titlesOf = earned => BADGES.filter(g => g.title && earned[g.id] && (g.t === 'g' || g.t === 'p')).map(g => g.title);
 function dueRewards(yb) {
   const out = [];
   people().filter(p => KIDS.includes(p.name)).forEach(p => { const e = earnedOf(p.uid, yb);
-    BADGES.forEach(g => { const r = D.rewards[g.id], key = `${p.uid}__${year}__${g.id}`; if (e[g.id] && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, g, r, key }); }); });
+    BADGES.forEach(g => { const r = rw(g.id), key = `${p.uid}__${year}__${g.id}`; if (e[g.id] && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, g, r, key }); }); });
   return out;
 }
 function yearView() {
@@ -158,9 +160,9 @@ function yearView() {
   return `
   ${years.length > 1 ? `<div class="seg">${years.map(y => `<button data-yr="${y}" aria-pressed="${y === year}">${y}</button>`).join('')}</div>` : ''}
   <section class="hero tv-hero"><div class="eyebrow">${year}년 우리집 독서</div><div class="big num">${yb.length}<small>권</small></div><div class="sub">가족 합계 · ${P.length}명</div></section>
-  <div class="card"><h3>사람별</h3>${P.map(p => { const n = yb.filter(b => b.uid === p.uid).length, e = earnedOf(p.uid, yb), paid = Object.entries(D.payouts).filter(([k, v]) => v.paid && k.startsWith(p.uid + '__' + year + '__')).map(([k]) => D.rewards[k.split('__')[2]]).filter(Boolean);
-      const gc = paid.filter(r => r.item === '문화상품권').reduce((a, r) => a + (r.amount || 0), 0);
-      return `<div class="bk-bar"><div class="ch"><b>${esc(SHORT[p.name] || p.name)}${p.title ? ` <span class="bk-ttl">${esc(p.title)}</span>` : ''}</b><span class="num">Lv.${levelOf(xpOf(p.uid, yb)).lv} · ${n}권 · 배지 ${Object.keys(e).length}</span></div><div class="bk-prog w-${FAMILY.indexOf(p.name)}"><i style="width:${n / max * 100}%"></i></div>${paid.length ? `<div class="tv-sub">받은 보상 ${paid.length}개${gc ? ` · 문화상품권 ${won(gc)}원` : ''}</div>` : ''}</div>`; }).join('')}</div>
+  <div class="card"><h3>사람별</h3>${P.map(p => { const n = yb.filter(b => b.uid === p.uid).length, e = earnedOf(p.uid, yb), paid = Object.entries(D.payouts).filter(([k, v]) => v.paid && k.startsWith(p.uid + '__' + year + '__')).map(([k]) => rw(k.split('__')[2])).filter(Boolean);
+      const gc = paid.reduce((a, r) => a + (r.amount || 0), 0);
+      return `<div class="bk-bar"><div class="ch"><b>${esc(SHORT[p.name] || p.name)}${crown(n >= CROWN)}${p.title ? ` <span class="bk-ttl">${esc(p.title)}</span>` : ''}</b><span class="num">Lv.${n} · ${n}권 · 배지 ${Object.keys(e).length}</span></div><div class="bk-prog w-${FAMILY.indexOf(p.name)}"><i style="width:${n / max * 100}%"></i></div>${paid.length ? `<div class="tv-sub">받은 보상 ${paid.length}개${gc ? ` · 합계 ${won(gc)}원` : ''}</div>` : ''}</div>`; }).join('')}</div>
   <div class="card"><h3>월별</h3><div class="bk-mon">${mon.map((n, i) => `<div><i style="height:${n / mm * 100}%"></i><b>${n || ''}</b><span>${i + 1}</span></div>`).join('')}</div></div>
   <div class="card"><h3>각자 별 5개 준 책</h3>${P.map(p => { const f = yb.filter(b => b.uid === p.uid && b.stars === 5); return f.length ? `<div class="bk-it"><div><b>${esc(SHORT[p.name] || p.name)}</b><div class="tv-sub">${f.map(b => esc(b.title)).join(' · ')}</div></div></div>` : ''; }).join('') || '<div class="tv-sub">아직 없습니다.</div>'}</div>`;
 }
@@ -174,7 +176,7 @@ function sheet(html) {
 }
 function close() { const bg = document.getElementById('bkBg'), sh = document.getElementById('bkSheet'); if (bg) bg.hidden = sh.hidden = true; }
 function badgeSheet(id) {
-  const g = BADGES.find(x => x.id === id), yb = yearBooks(year), e = earnedOf(user.uid, yb), at = e[id], first = firstOf(yb)[id], r = D.rewards[id];
+  const g = BADGES.find(x => x.id === id), yb = yearBooks(year), e = earnedOf(user.uid, yb), at = e[id], first = firstOf(yb)[id], r = rw(id);
   const show = at || !g.hidden, [tn, cls] = TIER[g.t];
   const key = `${user.uid}__${year}__${id}`, got = (D.payouts[key] || {}).paid;
   const sh = sheet(`<div class="bk-big-b ${at ? cls : 'off'}"><i><span>${show ? g.icon : '?'}</span></i></div>
@@ -209,17 +211,17 @@ function bind() {
     const title = $('#bkTitle').value.trim(), date = $('#bkDate').value || today();
     if (!title) return toast('책 제목을 적어 주세요');
     if (!stars) return toast('별점을 눌러 주세요');
-    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y)), lv0 = levelOf(xpOf(user.uid, yearBooks(y))).lv;
+    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y));
     sv.disabled = true;
     try {
       const note = $('#bkNote').value.trim();
       await api.add('books', { uid: user.uid, name: fam.name, title, stars, note, date, at: new Date().toISOString() });
       stars = 0; year = y;
       const after = earnedOf(user.uid, yearBooks(y)), fresh = BADGES.filter(g => after[g.id] && !before[g.id]);
-      const lv1 = levelOf(xpOf(user.uid, yearBooks(y)));
-      if (fresh.length) { const g = fresh[fresh.length - 1], r = D.rewards[g.id]; toast(`<span class="bk-pop">${g.icon}</span><b>새 배지! ${esc(g.name)}</b><small>${TIER[g.t][0]}${fresh.length > 1 ? ` 외 ${fresh.length - 1}개` : ''}${r ? ` · 🎁 ${rewardTxt(r)}` : ''}</small>`, true); }
-      else if (lv1.lv > lv0) toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv1.lv}</b><small>${lv1.name}</small>`, true);
-      else toast('기록했습니다 · +' + (100 + (note.length >= 5 ? 30 : 0)) + ' XP');
+      const lv1 = levelOf(user.uid, yearBooks(y));
+      if (lv1.lv === CROWN) { const R = rw('lv15'); toast(`<span class="bk-pop bk-crown">👑</span><b>Lv.15 왕관 달성!</b><small>${R ? '🎁 ' + rewardTxt(R) : '올해의 왕관'}</small>`, true); }
+      else if (fresh.length) { const g = fresh[fresh.length - 1], r = rw(g.id); toast(`<span class="bk-pop">${g.icon}</span><b>새 배지! ${esc(g.name)}</b><small>${TIER[g.t][0]}${fresh.length > 1 ? ` 외 ${fresh.length - 1}개` : ''}${r ? ` · 🎁 ${rewardTxt(r)}` : ''}</small>`, true); }
+      else toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv1.lv}</b><small>${lv1.lv < CROWN ? `왕관까지 ${CROWN - lv1.lv}권` : lv1.name}</small>`, true);
       draw();
     } catch (e) { fail(e); sv.disabled = false; }
   };
