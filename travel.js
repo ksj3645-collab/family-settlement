@@ -39,15 +39,18 @@ async function initStore() {
   const auth = A.getAuth(app);
   await A.setPersistence(auth, A.browserLocalPersistence).catch(() => { });
   const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() });
+  // Firestore 는 배열 안의 배열을 못 받으므로 {_a:[...]} 로 감싸 저장하고 읽을 때 되돌립니다.
+  const enc = v => Array.isArray(v) ? v.map(x => Array.isArray(x) ? { _a: enc(x) } : enc(x)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) : v;
+  const dec = v => Array.isArray(v) ? v.map(dec) : v && typeof v === 'object' ? (Array.isArray(v._a) && Object.keys(v).length === 1 ? dec(v._a) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dec(x)]))) : v;
   api = {
     signIn: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
     signOut: () => A.signOut(auth),
-    merge: (path, data) => F.setDoc(F.doc(db, path), data, { merge: true }),
-    set: (path, data) => F.setDoc(F.doc(db, path), data),
+    merge: (path, data) => F.setDoc(F.doc(db, path), enc(data), { merge: true }),
+    set: (path, data) => F.setDoc(F.doc(db, path), enc(data)),
     del: path => F.deleteDoc(F.doc(db, path)),
-    add: (col, data) => F.addDoc(F.collection(db, col), data),
+    add: (col, data) => F.addDoc(F.collection(db, col), enc(data)),
     removeField: (path, field) => F.updateDoc(F.doc(db, path), { [field]: F.deleteField() }),
-    watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => [d.id, d.data()])), e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); })
+    watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => [d.id, dec(d.data())])), e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); })
   };
   A.onAuthStateChanged(auth, u => {
     listeners.splice(0).forEach(f => f());
