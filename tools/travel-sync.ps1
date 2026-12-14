@@ -4,8 +4,8 @@
 # 엑셀 창이 열려 있으면 이번 차례는 건너뜁니다(다음 차례에 다시 시도).
 param([switch]$Quiet)
 $ErrorActionPreference = 'Stop'
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$autoSync = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'auto-sync'
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$autoSync = Join-Path (Split-Path -Parent (Split-Path -Parent $toolsDir)) 'auto-sync'
 . (Join-Path $autoSync 'common.ps1')
 $keyFile = Join-Path $autoSync 'secrets-travel.xml'
 if (-not (Test-Path $keyFile)) { if (-not $Quiet) { Write-Host '여행 연동 키가 없습니다. travel-sync-setup.ps1 을 먼저 실행하세요.' }; exit 3 }
@@ -17,18 +17,19 @@ $env:FIREBASE_SA = ConvertTo-Plain (Import-Clixml $keyFile)
 $planFile = Join-Path $env:TEMP 'travel-sync-plan.json'
 $doneFile = Join-Path $env:TEMP 'travel-sync-done.json'
 try {
-  & $node (Join-Path $here 'travel-sync.js') plan $planFile | Out-Null
+  & $node (Join-Path $toolsDir 'travel-sync.js') plan $planFile | Out-Null
   if ($LASTEXITCODE -ne 0) { Log '여행 저장소를 읽지 못했습니다.'; exit 1 }
-  $acts = @(Get-Content $planFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+  # PowerShell 5.1 은 JSON 배열을 한 덩어리로 돌려주므로 ForEach-Object 로 풀어서 받음
+  $acts = @((Get-Content $planFile -Raw -Encoding UTF8 | ConvertFrom-Json) | ForEach-Object { $_ })
   if (-not $acts.Count) { exit 0 }
   if (Get-Process EXCEL -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle }) { Log "엑셀이 열려 있어 $($acts.Count)건을 다음에 반영합니다."; exit 4 }
 
   $cfg = Get-SettleConfig
-  . (Join-Path $here 'fixed-cost-excel.ps1')
+  . (Join-Path $toolsDir 'fixed-cost-excel.ps1')
   $done = @(Invoke-FixedCostActions -ExcelPath $cfg.excelPath -Actions $acts -Log ${function:Log})
   if (-not $done.Count) { exit 1 }
   ConvertTo-Json -InputObject @($done) -Depth 5 | Set-Content -Path $doneFile -Encoding UTF8
-  & $node (Join-Path $here 'travel-sync.js') commit $doneFile | ForEach-Object { Log $_ }
+  & $node (Join-Path $toolsDir 'travel-sync.js') commit $doneFile | ForEach-Object { Log $_ }
   if ($LASTEXITCODE -ne 0) { Log '엑셀에는 넣었지만 여행 저장소 기록에 실패했습니다. 다음 차례에 다시 맞춥니다.' }
   $r = Invoke-SettleSync
   Log ('정산 앱 반영: ' + $r.LastLog)
