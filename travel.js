@@ -237,8 +237,8 @@ function bindAll() {
   const go = v => { view = v; draw(); scrollTo(0, 0); };
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $$('[data-trip]').forEach(b => b.onclick = () => go('trip:' + b.dataset.trip));
-  $('[data-mf]').forEach(b => b.onclick = () => { mFilter = b.dataset.mf; draw(true); });
-  $('[data-me]').forEach(b => b.onclick = () => api.set('users/' + user.uid, { name: b.dataset.me }).catch(fail));
+  $$('[data-mf]').forEach(b => b.onclick = () => { mFilter = b.dataset.mf; draw(true); });
+  $$('[data-me]').forEach(b => b.onclick = () => api.set('users/' + user.uid, { name: b.dataset.me }).catch(fail));
   const login = $('#tvLogin');
   if (login) login.onclick = async () => {
     const e = $('#tvEmail').value.trim(), p = $('#tvPw').value; if (!e || !p) return;
