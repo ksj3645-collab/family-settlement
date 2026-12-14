@@ -41,7 +41,8 @@ const CHALLENGES = [
   ['가족에게 책 추천하기', (m, bs) => m.some(b => b.rec)],
   ['올해 안 읽은 분야 도전', (m, bs) => m.some(b => b.genre && !bs.some(x => mm(x) < 12 && x.genre === b.genre))]
 ];
-const challengesDone = (mine, all) => CHALLENGES.filter(([, f], i) => { const m = mine.filter(b => mm(b) === i + 1); return m.length && f(m, mine, all); }).length;
+const missionDone = (mine, all, mo) => { const m = mine.filter(b => mm(b) === mo); return !!(m.length && CHALLENGES[mo - 1][1](m, mine, all)); };
+const challengesDone = (mine, all) => CHALLENGES.filter((_, i) => missionDone(mine, all, i + 1)).length;
 // 가족 대결: 끝난 달마다 부모 권수 vs 아이 권수
 function teamWins(all, isKid, yr) {
   const now = new Date(), last = +yr < now.getFullYear() ? 12 : +yr === now.getFullYear() ? now.getMonth() : 0;
@@ -108,7 +109,8 @@ function rankOf(uid) { const n = Object.values(D.books).filter(b => b.uid === ui
 const mark = uid => { const r = rankOf(uid); return `<i class="rk rk-${r.cls}" title="${r.name} 책갈피 · 평생 ${r.n}권"></i>`; };
 const crown = on => on ? '<span class="bk-crown" title="Lv.15 왕관">👑</span>' : '';
 const DEF_REWARD = { crown0: { item: '보상', amount: 100000 } };
-const rw = id => D.rewards[id] || DEF_REWARD[id];
+// 이달의 미션 보상: rewards/mission 하나를 매달 공통으로 씀. 지급 기록은 payouts/<uid>__<연도>__m01~m12
+const rw = id => D.rewards[id] || (/^m\d\d$/.test(id) ? D.rewards.mission : DEF_REWARD[id]);
 
 // ---------- 상태 ----------
 const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, ready: false, err: '' };
@@ -142,7 +144,7 @@ function seedDemo() {
   [[2, 14], [3, 9], [0, 6], [1, 4]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) { const m = 1 + Math.floor(i * (lastM - 1) / Math.max(n - 1, 1)), t = T[(i + ui * 3) % T.length]; api.add('books', { uid: uid(names[ui]), name: names[ui], title: t[0], genre: t[1], author: t[2], stars: 3 + (i % 3), note: i % 2 ? '생각보다 훨씬 재미있었다' : '', rec: i === 1, date: `${y}-${String(m).padStart(2, '0')}-${String(3 + i).padStart(2, '0')}`, at: new Date(y, m - 1, 3 + i, ui === 2 && i === 2 ? 5 : 21).toISOString() }); } });
   // 지난해 기록 (명예의 전당 예시)
   [[2, 16], [3, 7], [0, 5], [1, 8]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) api.add('books', { uid: uid(names[ui]), name: names[ui], title: T[i % T.length][0], genre: T[i % T.length][1], stars: 4, note: '', date: `${y - 1}-${String(1 + i % 12).padStart(2, '0')}-10`, at: new Date(y - 1, i % 12, 10, 20).toISOString() }); });
-  api.set('rewards/count1', { item: '문화상품권', amount: 10000 }); api.set('rewards/count2', { item: '치킨', amount: 0 });
+  api.set('rewards/count1', { item: '문화상품권', amount: 10000 }); api.set('rewards/count2', { item: '치킨', amount: 0 }); api.set('rewards/mission', { item: '문화상품권', amount: 5000 });
   api.add('custom', { to: uid('김대건'), toName: '김대건', name: '시험기간에도 읽은 자', icon: '🛡', note: '중간고사 주간에도 책을 놓지 않았다!', date: `${y}-${String(Math.max(1, lastM - 1)).padStart(2, '0')}-15`, by: '김성진' });
 }
 
@@ -186,7 +188,7 @@ function shelfView() {
   const due = isParent() ? dueRewards(yb) : [];
   const feed = [...yb].sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at)).slice(0, 30);
   const L = levelOf(user.uid, yb), R = rw('crown0'), now = new Date(), cm = now.getMonth() + 1, isNow = +year === now.getFullYear();
-  const ch = CHALLENGES[cm - 1], chDone = isNow && (() => { const m = mine.filter(b => mm(b) === cm); return m.length && ch[1](m, mine, yb); })();
+  const ch = CHALLENGES[cm - 1], chDone = isNow && missionDone(mine, yb, cm), MR = rw('mission'), mKey = `${user.uid}__${year}__m${String(cm).padStart(2, '0')}`;
   const k = yb.filter(b => mm(b) === cm && KIDS.includes(b.name)).length, p = yb.filter(b => mm(b) === cm && PARENTS.includes(b.name)).length;
   const season = isNow && ['summer', 'winter', 'holiday'].find(s => inSeason(s, today()));
   const sg = season && GROUPS.find(g => g.id === season), sv = sg && valOf(sg, user.uid, yb, year);
@@ -199,7 +201,7 @@ function shelfView() {
     <div class="bk-acts">${STEPS.some(s => s.title && e[s.id]) ? '<button class="tv-link" data-act="title">칭호 고르기</button>' : ''}${isParent() ? '<button class="tv-link" data-act="custom">🎖 깜짝 배지 주기</button>' : ''}</div>
   </section>
   ${isNow ? `<div class="bk-quests">
-    <div class="card bk-q ${chDone ? 'ok' : ''}"><small>🎯 ${cm}월 도전</small><b>${esc(ch[0])}</b><span>${chDone ? '성공!' : `${new Date(now.getFullYear(), cm, 0).getDate() - now.getDate()}일 남음`}</span></div>
+    <div class="card bk-q ${chDone ? 'ok' : ''}"><small>🎯 ${cm}월 도전</small><b>${esc(ch[0])}</b><span>${chDone ? '성공!' + (MR && !isParent() ? ((D.payouts[mKey] || {}).paid ? ' 보상 받음' : ' 보상 지급 대기') : '') : `${new Date(now.getFullYear(), cm, 0).getDate() - now.getDate()}일 남음`}</span>${MR ? `<em class="bk-mr">🎁 ${rewardTxt(MR)}</em>` : ''}${isParent() ? `<button class="tv-link" data-setrw="mission">미션 보상 ${MR ? '바꾸기' : '걸기'}</button>` : ''}</div>
     <div class="card bk-q"><small>⚔ ${cm}월 가족 대결</small><b>부모 ${p} : ${k} 아이</b><span>${p === k ? '동점' : (p > k ? '부모' : '아이') + ' 우세'}</span></div>
     ${sg ? `<div class="card bk-q lim"><small>⏳ 기간 한정 · ${esc(sg.season)}</small><b>${esc(sg.names[0])}</b><span>${e[sg.id + '0'] ? '획득!' : `${sv} / ${sg.goals[0]}권`}</span></div>` : ''}
   </div>` : ''}
@@ -228,7 +230,9 @@ function shelfView() {
 function dueRewards(yb) {
   const out = [];
   people().filter(p => KIDS.includes(p.name)).forEach(p => { const e = earnedOf(p.uid, yb, year);
-    STEPS.forEach(s => { const r = rw(s.id), key = `${p.uid}__${year}__${s.id}`; if (e[s.id] && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s, r, key }); }); });
+    STEPS.forEach(s => { const r = rw(s.id), key = `${p.uid}__${year}__${s.id}`; if (e[s.id] && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s, r, key }); });
+    const mine = yb.filter(b => b.uid === p.uid);
+    for (let mo = 1; mo <= 12; mo++) { const id = 'm' + String(mo).padStart(2, '0'), r = rw(id), key = `${p.uid}__${year}__${id}`; if (r && missionDone(mine, yb, mo) && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s: { name: `${mo}월 미션` }, r, key }); } });
   return out;
 }
 function personSummary(p, yb, yr) {
@@ -284,8 +288,8 @@ function groupSheet(gid) {
   bindPin(sh);
 }
 function rewardSheet(id) {
-  const s = stepById(id), r = rw(id);
-  const sh = sheet(`<h3>보상 걸기 · ${esc(s.name)} (${TIER[s.t][0]})</h3><p class="note">아이들 화면에 목표로 보입니다. 아이가 따면 책장 위 '지급할 보상'에 뜹니다.</p>
+  const s = stepById(id) || { name: '이달의 미션 (매달 공통)', t: '' }, r = D.rewards[id] || (id === 'mission' ? null : rw(id));
+  const sh = sheet(`<h3>보상 걸기 · ${esc(s.name)}${s.t ? ` (${TIER[s.t][0]})` : ''}</h3><p class="note">아이들 화면에 목표로 보입니다. 아이가 따면 책장 위 '지급할 보상'에 뜹니다.</p>
     <div class="bk-row"><select class="input" id="bkRi">${['문화상품권', '보상', '치킨', '원하는 책', '용돈', '기타'].map(x => `<option ${r && r.item === x ? 'selected' : ''}>${x}</option>`).join('')}</select><input class="input num" id="bkRa" inputmode="numeric" placeholder="금액(원)" value="${r && r.amount ? r.amount : ''}"></div>
     <div class="bk-row"><button class="btn" data-rw="save">저장</button>${D.rewards[id] ? '<button class="btn ghost" data-rw="del">보상 없애기</button>' : ''}</div>`);
   sh.querySelector('[data-rw=save]').onclick = () => { const a = +(sh.querySelector('#bkRa').value.replace(/[^\d]/g, '') || 0); api.set('rewards/' + id, { item: sh.querySelector('#bkRi').value, amount: a, by: fam.name }).then(() => { close(); toast('보상을 걸었습니다'); }).catch(fail); };
@@ -335,6 +339,7 @@ function bind() {
   $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
   $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
   $$('[data-del]').forEach(b => b.onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + b.dataset.del).catch(fail); });
+  $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
   const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
   const sv = $('[data-act=save]');
