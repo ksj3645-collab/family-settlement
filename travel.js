@@ -92,12 +92,14 @@ function toast(t) { let el = document.getElementById('tvToast'); if (!el) { el =
 const mNorm = s => String(s).replace(/\(.*?(\)|$)/g, '').replace(/[…\s]/g, '');
 // 엑셀 '100대명산' 칸이 비어 있으면 등산 정보의 산 이름으로 인증합니다.
 const mOf = t => t.m100 || (t.hike && t.hike.name) || '';
+// 산행한 날: 일정 중 산 이름이 들어간 날, 없으면 여행 첫날
+const hikeDay = t => { const nm = mNorm(mOf(t).split(',')[0]); const d = (t.days || []).find(x => nm && mNorm(JSON.stringify(x)).includes(nm)); return (d && d.d) || t.start.slice(0, 10); };
 function mAuto() {
   const out = {};
-  trips().filter(t => mOf(t) && rec(t.id).done).sort((a, b) => ts(a.start) - ts(b.start)).forEach(t => mOf(t).split(',').forEach(nm => {
+  trips().filter(t => mOf(t) && rec(t.id).hike === 'done').sort((a, b) => ts(a.start) - ts(b.start)).forEach(t => mOf(t).split(',').forEach(nm => {
     const k = mNorm(nm); if (!k) return;
     const i = D.base.findIndex((m, j) => { const n = mNorm(m[0]); return (n === k || n.startsWith(k) || k.startsWith(n)) && !m[1] && !(D.m100['m' + j] || {}).date && !out[j]; });
-    if (i >= 0) out[i] = { date: t.start.slice(0, 10), id: t.id, title: t.title };
+    if (i >= 0) out[i] = { date: hikeDay(t), id: t.id, title: t.title };
   }));
   return out;
 }
@@ -169,8 +171,10 @@ function detailView(t) {
     <div class="tv-title">${esc(t.title)}</div>
     <div class="tv-stops">${(t.stops || []).map(s => `<span>${esc(s[0])}${s[1] ? `<small>${esc(s[1])}</small>` : ''}</span>`).join('<i>→</i>')}</div>
   </section>
-  <div class="card tv-done"><div><h3>${r.done ? `${esc(mdK(r.done))}에 다녀왔어요` : '다녀왔으면 완료를 눌러 주세요'}</h3><div class="tv-sub">${mOf(t) ? `완료하면 명산100(${esc(mOf(t))})도 인증됩니다.` : '여행 목록에 완료로 남습니다.'}</div></div>
+  <div class="card tv-done"><div><h3>${r.done ? `${esc(mdK(r.done))}에 다녀왔어요` : '다녀왔으면 완료를 눌러 주세요'}</h3><div class="tv-sub">여행 목록에 완료로 남습니다.</div></div>
     <button class="tv-pill ${r.done ? 'on' : ''}" data-act="done">${r.done ? '완료 취소' : '완료'}</button></div>
+  ${mOf(t) && r.done ? `<div class="card tv-done"><div><h3>산행 · ${esc(mOf(t))}</h3><div class="tv-sub">${r.hike === 'done' ? '명산100에 인증했어요.' : r.hike === 'skip' ? '날씨 등으로 산행은 못 했어요. 명산100에는 넣지 않습니다.' : '산에 올랐을 때만 명산100에 인증됩니다.'}</div></div>
+    <div class="tv-hk"><button class="tv-pill ${r.hike === 'done' ? '' : 'on'}" data-act="hkdone">올랐어요</button><button class="tv-pill ${r.hike === 'skip' ? 'skip' : 'on'}" data-act="hkskip">못 했어요</button></div></div>` : ''}
   ${h && h.name ? `<div class="card"><div class="ch"><h3>등산 · ${esc(h.name)}</h3>${h.level ? `<span class="badge">${esc(h.level)}</span>` : ''}</div>
     ${h.course ? `<p class="tv-p">${esc(h.course)}</p>` : ''}
     <div class="kpis">${[[h.dist, '정상까지'], [h.up, '오르는 시간'], [h.total, '전체 시간']].filter(x => x[0]).map(([v, l]) => `<div class="kpi"><span>${l}</span><b class="tv-kv">${esc(v)}</b></div>`).join('')}</div>
@@ -257,6 +261,8 @@ function bindAll() {
   $$('[data-day]').forEach(b => b.onclick = () => { dayPick[id] = +b.dataset.day; draw(true); });
   const act = (a, f) => { const b = host.querySelector(`[data-act="${a}"]`); if (b) b.onclick = f; };
   act('done', () => api.merge(path, { done: rec(id).done ? null : today() }).catch(fail));
+  act('hkdone', () => api.merge(path, { hike: rec(id).hike === 'done' ? null : 'done' }).catch(fail));
+  act('hkskip', () => api.merge(path, { hike: rec(id).hike === 'skip' ? null : 'skip' }).catch(fail));
   act('actual', () => {
     const v = $('#tvAct').value.replace(/[^\d]/g, ''), nv = v ? Number(v) : null, s = rec(id).settle;
     const patch = { actual: nv };

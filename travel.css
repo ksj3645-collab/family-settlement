@@ -23,6 +23,8 @@ button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;col
 .tv-done{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .tv-pill{flex:none;border:0;background:var(--pri);color:var(--pri-ink);font-weight:800;font-size:13px;border-radius:999px;padding:9px 16px;cursor:pointer}
 .tv-pill.on{background:var(--chip);color:var(--muted)}
+.tv-pill.skip{background:var(--muted);color:#fff}
+.tv-hk{display:flex;gap:6px;flex:none}
 .tv-p{font-size:13.5px;line-height:1.6;margin:0 0 10px}
 .tv-kv{font-size:13px!important}
 .tv-place{display:grid;gap:2px;margin-top:12px;font-size:13.5px}
