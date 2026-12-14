@@ -90,9 +90,11 @@ function toast(t) { let el = document.getElementById('tvToast'); if (!el) { el =
 
 // ---------- 명산100 ----------
 const mNorm = s => String(s).replace(/\(.*?(\)|$)/g, '').replace(/[…\s]/g, '');
+// 엑셀 '100대명산' 칸이 비어 있으면 등산 정보의 산 이름으로 인증합니다.
+const mOf = t => t.m100 || (t.hike && t.hike.name) || '';
 function mAuto() {
   const out = {};
-  trips().filter(t => t.m100 && rec(t.id).done).sort((a, b) => ts(a.start) - ts(b.start)).forEach(t => t.m100.split(',').forEach(nm => {
+  trips().filter(t => mOf(t) && rec(t.id).done).sort((a, b) => ts(a.start) - ts(b.start)).forEach(t => mOf(t).split(',').forEach(nm => {
     const k = mNorm(nm); if (!k) return;
     const i = D.base.findIndex((m, j) => { const n = mNorm(m[0]); return (n === k || n.startsWith(k) || k.startsWith(n)) && !m[1] && !(D.m100['m' + j] || {}).date && !out[j]; });
     if (i >= 0) out[i] = { date: t.start.slice(0, 10), id: t.id, title: t.title };
@@ -167,7 +169,7 @@ function detailView(t) {
     <div class="tv-title">${esc(t.title)}</div>
     <div class="tv-stops">${(t.stops || []).map(s => `<span>${esc(s[0])}${s[1] ? `<small>${esc(s[1])}</small>` : ''}</span>`).join('<i>→</i>')}</div>
   </section>
-  <div class="card tv-done"><div><h3>${r.done ? `${esc(mdK(r.done))}에 다녀왔어요` : '다녀왔으면 완료를 눌러 주세요'}</h3><div class="tv-sub">${t.m100 ? `완료하면 명산100(${esc(t.m100)})도 인증됩니다.` : '여행 목록에 완료로 남습니다.'}</div></div>
+  <div class="card tv-done"><div><h3>${r.done ? `${esc(mdK(r.done))}에 다녀왔어요` : '다녀왔으면 완료를 눌러 주세요'}</h3><div class="tv-sub">${mOf(t) ? `완료하면 명산100(${esc(mOf(t))})도 인증됩니다.` : '여행 목록에 완료로 남습니다.'}</div></div>
     <button class="tv-pill ${r.done ? 'on' : ''}" data-act="done">${r.done ? '완료 취소' : '완료'}</button></div>
   ${h && h.name ? `<div class="card"><div class="ch"><h3>등산 · ${esc(h.name)}</h3>${h.level ? `<span class="badge">${esc(h.level)}</span>` : ''}</div>
     ${h.course ? `<p class="tv-p">${esc(h.course)}</p>` : ''}
