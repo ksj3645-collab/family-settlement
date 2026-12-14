@@ -1,7 +1,7 @@
 {
-  "name": "대리운전 정산",
-  "short_name": "대리정산",
-  "description": "함께 보는 우리집 대리운전 정산",
+  "name": "가족노트",
+  "short_name": "가족노트",
+  "description": "우리 가족에게 필요한 정보를 함께 보는 노트 (대리운전 정산 · 여행)",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",
