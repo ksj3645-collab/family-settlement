@@ -9,12 +9,13 @@ service cloud.firestore {
     function mine() { return request.auth.uid == request.resource.data.uid; }
     function wasMine() { return request.auth.uid == resource.data.uid; }
 
-    // 부모만: 역할 확인용 문서, 여행 계획·경비·고정비, 명산 목록, 보상·지급
+    // 부모만: 역할 확인용 문서, 여행 계획·경비·고정비, 명산 목록, 보상·지급, 깜짝 배지
     match /roles/{id} { allow read, write: if parent(); }
     match /plans/{id} { allow read: if family(); allow write: if parent(); }
     match /meta/{id} { allow read: if family(); allow write: if parent(); }
     match /rewards/{id} { allow read: if family(); allow write: if parent(); }
     match /payouts/{id} { allow read: if family(); allow write: if parent(); }
+    match /custom/{id} { allow read: if family(); allow write: if parent(); }   // 깜짝 배지
     // 여행 기록: 부모는 전부, 아이는 산행 '올랐어요/못 했어요'만 바꿀 수 있음
     match /recs/{id} {
       allow read: if family();
