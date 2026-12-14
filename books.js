@@ -104,8 +104,18 @@ const valOf = (g, uid, yb, yr) => g.val({ mine: yb.filter(b => b.uid === uid), a
 const LVNAME = [[0, '시작'], [1, '첫 장'], [5, '독서가'], [10, '탐독가'], [15, '왕관의 독서가'], [25, '책의 달인'], [50, '전설의 독서가']];
 function levelOf(uid, yb) { const lv = yb.filter(b => b.uid === uid).length; return { lv, name: LVNAME.filter(x => x[0] <= lv).pop()[1], crown: lv >= CROWN }; }
 // ---------- 책갈피 계급: 평생 누적 권수로 이름 옆 색이 바뀜 (매년 초기화 안 함) ----------
-const RANKS = [[0, '하양', 'w'], [5, '노랑', 'y'], [15, '초록', 'g'], [30, '파랑', 'b'], [50, '빨강', 'r'], [80, '보라', 'p'], [120, '검정', 'k'], [200, '금', 'au'], [300, '무지개', 'rb']];
-function rankOf(uid) { const n = Object.values(D.books).filter(b => b.uid === uid).length, i = RANKS.filter(r => r[0] <= n).length - 1; return { n, i, name: RANKS[i][1], cls: RANKS[i][2], next: RANKS[i + 1] }; }
+// [권수, 색, 클래스, 계급 이름, 한 줄 설명]
+const RANKS = [
+  [0, '하양', 'w', '새싹 독서가', '모든 독서가는 하얀 책갈피에서 시작해요'],
+  [5, '노랑', 'y', '견습 독서가', '반짝이는 윗단이 생겨요'],
+  [15, '초록', 'g', '숲길 탐험가', '탐험가의 띠를 둘러요'],
+  [30, '파랑', 'b', '별빛 기사', '가슴에 별이 새겨져요'],
+  [50, '빨강', 'r', '불꽃 날개', '드디어 날개가 돋아나요'],
+  [80, '보라', 'p', '마법 사서', '큰 날개와 은은한 빛'],
+  [120, '검정', 'k', '그림자 군주', '금왕관과 금빛 장식'],
+  [200, '금', 'au', '황금 현자', '온몸이 금빛으로 번쩍여요'],
+  [300, '무지개', 'rb', '전설의 독서가', '무지개빛으로 반짝이는 전설']];
+function rankOf(uid) { const n = Object.values(D.books).filter(b => b.uid === uid).length, i = RANKS.filter(r => r[0] <= n).length - 1; return { n, i, name: RANKS[i][1], cls: RANKS[i][2], title: RANKS[i][3], next: RANKS[i + 1] }; }
 // 계급마다 모양도 진화: 책갈피 → 리본 → 별 → 작은 날개 → 큰 날개 → 왕관 → 빛 → 무지개 반짝임
 const RFILL = { w: '#ffffff', y: '#ffd23f', g: '#2fbf71', b: '#2f8bff', r: '#ff3b5c', p: '#8a4dff', k: '#1a1a1a', au: 'url(#rkAu)', rb: 'url(#rkRb)' };
 function rankSvg(i, cls, big) {
@@ -122,7 +132,7 @@ function rankSvg(i, cls, big) {
     : cls === 'rb' ? '<defs><linearGradient id="rkRb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5577"/><stop offset=".3" stop-color="#ffb800"/><stop offset=".55" stop-color="#3fd18a"/><stop offset=".8" stop-color="#3fa8ff"/><stop offset="1" stop-color="#7b5cff"/></linearGradient></defs>' : '';
   return `<svg class="rk rk-${cls} rk-t${i}${big ? ' big' : ''}" viewBox="0 0 32 30" width="${W}" height="${Math.round(W * 30 / 32)}" aria-hidden="true">${defs}${parts.join('')}</svg>`;
 }
-const mark = (uid, big) => { const r = rankOf(uid); return `<span class="rkw" title="${r.name} 책갈피 · 평생 ${r.n}권">${rankSvg(r.i, r.cls, big)}</span>`; };
+const mark = (uid, big) => { const r = rankOf(uid); return `<span class="rkw" title="${r.title}(${r.name} 책갈피) · 평생 ${r.n}권">${rankSvg(r.i, r.cls, big)}</span>`; };
 const crown = on => on ? '<span class="bk-crown" title="Lv.15 왕관">👑</span>' : '';
 const DEF_REWARD = { crown0: { item: '보상', amount: 100000 } };
 // 이달의 미션 보상: rewards/mission 하나를 매달 공통으로 씀. 지급 기록은 payouts/<uid>__<연도>__m01~m12
@@ -209,6 +219,7 @@ function shelfView() {
   const season = isNow && ['summer', 'winter', 'holiday'].find(s => inSeason(s, today()));
   const sg = season && GROUPS.find(g => g.id === season), sv = sg && valOf(sg, user.uid, yb, year);
   return `
+  ${ladderCard(user.uid)}
   <section class="card bk-me"><div class="ch"><h3>${mark(user.uid)}${esc(me)}${crown(L.crown)} ${title ? `<span class="bk-ttl">${esc(title)}</span>` : ''}<span class="bk-pins">${pinIcons(user.uid, yb, year)}</span></h3><span class="badge">${year}년 ${mine.length}권</span></div>
     <div class="bk-lv ${L.crown ? 'on' : ''}"><b>Lv.${L.lv}</b><span>${L.name}</span><small>${L.crown ? '👑 왕관 달성!' : `왕관까지 ${CROWN - L.lv}권${R ? ` · 🎁 ${rewardTxt(R)}` : ''}`}</small></div><div class="bk-prog bk-xp"><i style="width:${Math.min(L.lv / CROWN, 1) * 100}%"></i></div>
     ${(() => { const r = rankOf(user.uid); return `<div class="tv-sub bk-rk" data-act="ranks">${mark(user.uid)} ${r.name} 책갈피 · 평생 ${r.n}권${r.next ? ` · ${r.next[0] - r.n}권 더 읽으면 ${r.next[1]}` : ' · 최고 계급!'}</div>`; })()}
@@ -242,6 +253,17 @@ function shelfView() {
       ${b.uid === user.uid ? `<button class="tv-link" data-del="${esc(b.id)}">지우기</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
+}
+// 책갈피 계급표: 지금·다음 단계는 모양을 보여 주고, 그 뒤는 실루엣과 ???
+function ladderCell(r, i, me, full) {
+  const open = full || i <= me.i + 1, cls = i === me.i ? 'cur' : i === me.i + 1 ? 'nx' : i > me.i ? 'up' : 'done';
+  return `<div class="${cls}">${rankSvg(i, r[2], true).replace('class="rk', open ? 'class="rk' : 'class="rk sil')}<b>${open ? r[3] : '???'}</b><small>${r[0]}권~</small>${full ? `<em>${r[4]}</em>` : i === me.i + 1 ? '<em>다음 목표!</em>' : i === me.i ? '<em>지금 나</em>' : ''}</div>`;
+}
+function ladderCard(uid) {
+  const me = rankOf(uid), left = me.next ? me.next[0] - me.n : 0;
+  return `<div class="card bk-ladcard" data-act="ranks"><div class="ch"><h3>🔖 책갈피 계급표</h3><span class="badge">평생 ${me.n}권</span></div>
+    <div class="tv-sub">${me.next ? `${left}권 더 읽으면 <b>${me.next[3]}</b>! 초기화되지 않아요` : '최고 계급 달성!'}</div>
+    <div class="bk-strip">${RANKS.map((r, i) => ladderCell(r, i, me)).join('')}</div><div class="tv-sub bk-c">눌러서 자세히 보기</div></div>`;
 }
 function dueRewards(yb) {
   const out = [];
@@ -356,7 +378,7 @@ function bind() {
   $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
   $$('[data-del]').forEach(b => b.onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + b.dataset.del).catch(fail); });
   $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
-  const rkb = $('[data-act=ranks]'); if (rkb) rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>책갈피 계급</h3><p class="note">평생 읽은 권수로 올라가고, 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다.</p><div class="bk-ladder">${RANKS.map((r, i) => `<div class="${i === me.i ? 'cur' : i > me.i ? 'up' : ''}">${rankSvg(i, r[2], true)}<b>${r[1]}</b><small>${r[0]}권~</small></div>`).join('')}</div>`); };
+  $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
   const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
   const sv = $('[data-act=save]');
@@ -388,3 +410,4 @@ export function mount(el) {
 }
 export function unmount() { host = null; close(); }
 export function backToTop() { view = 'shelf'; }
+export { RANKS, rankSvg };
