@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const DATA_URL = 'data.enc.json';
-  const LS = { pw: 'settle.pw', env: 'settle.env', gh: 'settle.gh', view: 'settle.view' };
+  const LS = { pw: 'settle.pw', env: 'settle.env', gh: 'settle.gh', view: 'settle.view', section: 'family.section' };
   const $ = (s, el) => (el || document).querySelector(s);
   const main = $('#main');
   const store = {
@@ -11,7 +11,24 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { } }
   };
-  const S = { env: null, data: null, pw: null, month: null, weekIdx: 0, tab: 'week', fxWho: 'all' };
+  const S = { env: null, data: null, pw: null, month: null, weekIdx: 0, tab: 'week', fxWho: 'all', section: 'settle' };
+  S.section = store.get(LS.section) === 'travel' ? 'travel' : 'settle';
+  // 여행 메뉴는 처음 열 때만 불러옴 (travel.js)
+  let travelMod = null;
+  const loadTravel = () => travelMod ? Promise.resolve(travelMod) : import('./travel.js').then(m => (travelMod = m));
+  const SECTIONS = [['settle', '대리운전 정산'], ['travel', '여행']];
+  function renderSections() {
+    const el = $('#sections'); if (!el) return;
+    el.hidden = !S.data;
+    el.innerHTML = SECTIONS.map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${t}</button>`).join('');
+    el.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
+      if (S.section === b.dataset.sec) { if (travelMod && S.section === 'travel') { travelMod.backToList(); render(); } return; }
+      S.section = b.dataset.sec; store.set(LS.section, S.section); render(); window.scrollTo({ top: 0 });
+    });
+    $('.brand h1').textContent = S.section === 'travel' ? '우리 부부 여행' : '대리운전 정산';
+    $('#stamp').hidden = S.section === 'travel';
+    const foot = $('.foot'); if (foot) foot.hidden = S.section === 'travel';
+  }
   try { const v = JSON.parse(store.get(LS.view) || '{}'); if (v.tab) S.tab = v.tab; } catch (e) { }
 
   // 스킨: ?skin= 으로 미리보기, 없으면 저장값 → 기본값
@@ -133,6 +150,14 @@
   function render() {
     renderStamp();
     if (!S.data) return;
+    renderSections();
+    if (S.section === 'travel') {
+      main.innerHTML = '<div class="empty">여행 메뉴를 여는 중입니다…</div>';
+      renderTabbar();
+      loadTravel().then(m => { if (S.section === 'travel') m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">여행 메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
+      return;
+    }
+    if (travelMod) travelMod.unmount();
     if (!S.month || !months().includes(S.month)) pickDefault();
     const ws = weeksOf(S.month);
     if (S.weekIdx >= ws.length) S.weekIdx = ws.length - 1;
@@ -349,6 +374,7 @@
   function renderTabbar() {
     let tb = $('#tabbar');
     if (!tb) { tb = document.createElement('nav'); tb.id = 'tabbar'; tb.className = 'tabbar'; document.body.appendChild(tb); }
+    tb.hidden = S.section === 'travel';
     tb.innerHTML = '<div class="in">' + TABS.map(([k, t, ic]) => `<button data-tab="${k}" aria-selected="${S.tab === k}"><svg viewBox="0 0 24 24">${ic}</svg>${t}</button>`).join('') + '</div>';
     tb.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; store.set(LS.view, JSON.stringify({ tab: S.tab })); render(); window.scrollTo({ top: 0 }); });
   }
@@ -448,12 +474,34 @@
       <div class="menu-list" style="margin-top:10px">
         <button data-act="install">홈 화면에 설치하기</button>
         <button data-act="admin">데이터 업데이트 (관리자)</button>
+        <button data-act="plan">여행 계획 올리기 (엑셀)</button>
+        <button data-act="tlogout">여행 메뉴 로그아웃</button>
         <button data-act="lock">이 기기에서 잠그기</button>
       </div>`);
     sh.querySelector('[data-act=install]').onclick = installSheet;
     sh.querySelector('[data-act=admin]').onclick = adminSheet;
+    sh.querySelector('[data-act=plan]').onclick = planSheet;
+    sh.querySelector('[data-act=tlogout]').onclick = async () => { const m = await loadTravel(); await m.signOut(); closeSheet(); toast('여행 메뉴에서 로그아웃했습니다'); };
     sh.querySelector('[data-act=lock]').onclick = () => { store.del(LS.pw); S.pw = null; S.data = null; closeSheet(); S.env ? lockView() : emptyView(); };
   };
+
+  // 여행 계획 엑셀(앱정보 시트)·명산100 CSV를 읽어 여행 저장소에 올림
+  function planSheet() {
+    const sh = openSheet(`<button class="close" data-close aria-label="닫기">✕</button><div class="grab"></div><h3>여행 계획 올리기</h3>
+      <p class="note" style="margin:6px 0 0">'앱정보' 시트가 있는 여행계획 엑셀을 고르세요. 같은 여행ID는 새 파일로 바뀝니다. BAC 명산100 현황 CSV도 올릴 수 있습니다.</p>
+      <div class="field"><input class="input" type="file" id="pf" accept=".xlsx,.csv" multiple></div>
+      <div class="err" id="perr"></div><div class="log" id="plog" hidden></div>`);
+    sh.querySelector('#pf').onchange = async e => {
+      const files = [...e.target.files]; if (!files.length) return;
+      const log = sh.querySelector('#plog'); log.hidden = false; log.textContent = '읽는 중…'; sh.querySelector('#perr').textContent = '';
+      try {
+        await loadScript('vendor/xlsx.full.min.js');
+        const m = await loadTravel();
+        if (!m.isSignedIn()) throw new Error('여행 메뉴에 먼저 로그인해 주세요.');
+        log.textContent = (await m.importPlanFiles(files, window.XLSX)).join('\n') + '\n올렸습니다.';
+      } catch (err) { log.hidden = true; sh.querySelector('#perr').textContent = err.message; }
+    };
+  }
 
   function installSheet() {
     const sh = openSheet(`<button class="close" data-close aria-label="닫기">✕</button><div class="grab"></div><h3>홈 화면에 설치하기</h3>
