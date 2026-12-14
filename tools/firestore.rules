@@ -1,13 +1,32 @@
 rules_version = '2';
-// 여행 메뉴: 아래 두 이메일로 로그인한 사람만 읽고 쓸 수 있습니다.
-// Firebase 콘솔 → Firestore Database → 규칙 에 붙여 넣고 '게시'. 이메일 두 개를 실제 주소로 바꾸세요.
+// 가족노트 접근 규칙. Firebase 콘솔 → Firestore Database → 규칙 에 붙여 넣고 '게시'.
+// 아래 네 이메일을 실제 주소로 바꾸세요(부모 2명, 아이 2명). 이 파일에는 실제 주소를 적지 않습니다.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function family() {
-      return request.auth != null && request.auth.token.email in ['성진님이메일', '사모님이메일'];
+    function parent() { return request.auth != null && request.auth.token.email in ['부모1이메일', '부모2이메일']; }
+    function kid() { return request.auth != null && request.auth.token.email in ['아이1이메일', '아이2이메일']; }
+    function family() { return parent() || kid(); }
+    function mine() { return request.auth.uid == request.resource.data.uid; }
+    function wasMine() { return request.auth.uid == resource.data.uid; }
+
+    // 부모만: 역할 확인용 문서, 여행 계획·경비·고정비, 명산 목록, 보상·지급, 깜짝 배지
+    match /roles/{id} { allow read, write: if parent(); }
+    match /plans/{id} { allow read: if family(); allow write: if parent(); }
+    match /meta/{id} { allow read: if family(); allow write: if parent(); }
+    match /rewards/{id} { allow read: if family(); allow write: if parent(); }
+    match /payouts/{id} { allow read: if family(); allow write: if parent(); }
+    match /custom/{id} { allow read: if family(); allow write: if parent(); }   // 깜짝 배지
+    // 여행 기록: 부모는 전부, 아이는 산행 '올랐어요/못 했어요'만 바꿀 수 있음
+    match /recs/{id} {
+      allow read: if family();
+      allow write: if parent() || (kid() && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['hike']));
     }
-    match /{document=**} {
-      allow read, write: if family();
-    }
+    match /m100/{id} { allow read: if family(); allow write: if parent(); }
+    // 사진·후기·책: 가족 모두 쓰고, 자기 것만 지움
+    match /photos/{id} { allow read: if family(); allow create: if family() && request.resource.data.by == request.auth.uid; allow delete: if parent() || resource.data.by == request.auth.uid; }
+    match /reviews/{id} { allow read: if family(); allow write: if family() && id.matches('.*__' + request.auth.uid); }
+    match /books/{id} { allow read: if family(); allow create: if family() && mine(); allow update, delete: if family() && wasMine(); }
+    // 이름·칭호: 자기 문서만
+    match /users/{uid} { allow read: if family(); allow write: if family() && request.auth.uid == uid; }
   }
 }

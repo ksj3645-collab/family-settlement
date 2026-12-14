@@ -12,22 +12,29 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { } }
   };
   const S = { env: null, data: null, pw: null, month: null, weekIdx: 0, tab: 'week', fxWho: 'all', section: 'settle' };
-  S.section = store.get(LS.section) === 'travel' ? 'travel' : 'settle';
-  // 여행 메뉴는 처음 열 때만 불러옴 (travel.js)
-  let travelMod = null;
+  S.section = store.get(LS.section) || 'settle';
+  // 가족 로그인(family.js) → 부모: 정산·여행·독서 / 아이: 여행·독서. 정산은 가족 비밀번호로 한 번 더 잠김
+  let famMod = null, famState = null, famKey = '';
+  const loadFamily = () => famMod ? Promise.resolve(famMod) : import('./family.js').then(m => m.initFamily().then(() => (famMod = m)));
+  const signedIn = () => famState && famState.state === 'in' && famState.name;
+  // 여행·독서 메뉴는 처음 열 때만 불러옴
+  let travelMod = null, booksMod = null;
   const loadTravel = () => travelMod ? Promise.resolve(travelMod) : import('./travel.js').then(m => (travelMod = m));
-  const SECTIONS = [['settle', '대리운전 정산'], ['travel', '여행']];
+  const loadBooks = () => booksMod ? Promise.resolve(booksMod) : import('./books.js').then(m => (booksMod = m));
+  const SECTIONS = [['settle', '대리운전 정산'], ['travel', '여행'], ['books', '독서']];
+  const TITLES = { settle: '대리운전 정산', travel: '우리 가족 여행', books: '우리집 책장' };
+  const allowed = () => famState && famState.role === 'parent' ? ['settle', 'travel', 'books'] : ['travel', 'books'];
   function renderSections() {
     const el = $('#sections'); if (!el) return;
-    el.hidden = !S.data;
-    el.innerHTML = SECTIONS.map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${t}</button>`).join('');
+    el.hidden = !signedIn();
+    el.innerHTML = SECTIONS.filter(([k]) => allowed().includes(k)).map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${t}</button>`).join('');
     el.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
-      if (S.section === b.dataset.sec) { if (travelMod && S.section === 'travel') { travelMod.backToList(); render(); } return; }
+      if (S.section === b.dataset.sec) { if (travelMod && S.section === 'travel') { travelMod.backToList(); render(); } if (booksMod && S.section === 'books') { booksMod.backToTop(); render(); } return; }
       S.section = b.dataset.sec; store.set(LS.section, S.section); render(); window.scrollTo({ top: 0 });
     });
-    $('.brand h1').textContent = S.section === 'travel' ? '우리 부부 여행' : '대리운전 정산';
-    $('#stamp').hidden = S.section === 'travel';
-    const foot = $('.foot'); if (foot) foot.hidden = S.section === 'travel';
+    $('.brand h1').textContent = TITLES[S.section] || '가족노트';
+    $('#stamp').hidden = S.section !== 'settle';
+    const foot = $('.foot'); if (foot) foot.hidden = S.section !== 'settle';
   }
   try { const v = JSON.parse(store.get(LS.view) || '{}'); if (v.tab) S.tab = v.tab; } catch (e) { }
 
@@ -149,15 +156,19 @@
 
   function render() {
     renderStamp();
-    if (!S.data) return;
+    if (!signedIn()) return;
+    if (!allowed().includes(S.section)) S.section = allowed()[0];
     renderSections();
-    if (S.section === 'travel') {
-      main.innerHTML = '<div class="empty">여행 메뉴를 여는 중입니다…</div>';
-      renderTabbar();
-      loadTravel().then(m => { if (S.section === 'travel') m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">여행 메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
+    renderTabbar();
+    if (S.section !== 'travel' && travelMod) travelMod.unmount();
+    if (S.section !== 'books' && booksMod) booksMod.unmount();
+    if (S.section === 'travel' || S.section === 'books') {
+      main.innerHTML = '<div class="empty">여는 중입니다…</div>';
+      const sec = S.section;
+      (sec === 'travel' ? loadTravel() : loadBooks()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
       return;
     }
-    if (travelMod) travelMod.unmount();
+    if (!S.data) { if (!S.loading) { S.loading = true; load(true).finally(() => { S.loading = false; }); } return; }
     if (!S.month || !months().includes(S.month)) pickDefault();
     const ws = weeksOf(S.month);
     if (S.weekIdx >= ws.length) S.weekIdx = ws.length - 1;
@@ -374,7 +385,7 @@
   function renderTabbar() {
     let tb = $('#tabbar');
     if (!tb) { tb = document.createElement('nav'); tb.id = 'tabbar'; tb.className = 'tabbar'; document.body.appendChild(tb); }
-    tb.hidden = S.section === 'travel';
+    tb.hidden = S.section !== 'settle' || !S.data;
     tb.innerHTML = '<div class="in">' + TABS.map(([k, t, ic]) => `<button data-tab="${k}" aria-selected="${S.tab === k}"><svg viewBox="0 0 24 24">${ic}</svg>${t}</button>`).join('') + '</div>';
     tb.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; store.set(LS.view, JSON.stringify({ tab: S.tab })); render(); window.scrollTo({ top: 0 }); });
   }
@@ -473,16 +484,15 @@
     const sh = openSheet(`<button class="close" data-close aria-label="닫기">✕</button><div class="grab"></div><h3>메뉴</h3>
       <div class="menu-list" style="margin-top:10px">
         <button data-act="install">홈 화면에 설치하기</button>
-        <button data-act="admin">데이터 업데이트 (관리자)</button>
+        ${famState && famState.role === 'parent' ? `<button data-act="admin">데이터 업데이트 (관리자)</button>
         <button data-act="plan">여행 계획 올리기 (엑셀)</button>
-        <button data-act="tlogout">여행 메뉴 로그아웃</button>
-        <button data-act="lock">이 기기에서 잠그기</button>
+        <button data-act="lock">정산 잠그기 (이 기기)</button>` : ''}
+        ${signedIn() ? `<button data-act="logout">가족 로그아웃 (${esc(famState.name)})</button>` : ''}
       </div>`);
-    sh.querySelector('[data-act=install]').onclick = installSheet;
-    sh.querySelector('[data-act=admin]').onclick = adminSheet;
-    sh.querySelector('[data-act=plan]').onclick = planSheet;
-    sh.querySelector('[data-act=tlogout]').onclick = async () => { const m = await loadTravel(); await m.signOut(); closeSheet(); toast('여행 메뉴에서 로그아웃했습니다'); };
-    sh.querySelector('[data-act=lock]').onclick = () => { store.del(LS.pw); S.pw = null; S.data = null; closeSheet(); S.env ? lockView() : emptyView(); };
+    const on = (a, f) => { const b = sh.querySelector(`[data-act=${a}]`); if (b) b.onclick = f; };
+    on('install', installSheet); on('admin', adminSheet); on('plan', planSheet);
+    on('logout', async () => { closeSheet(); await famMod.fam.api.signOut(); toast('로그아웃했습니다'); });
+    on('lock', () => { store.del(LS.pw); S.pw = null; S.data = null; closeSheet(); if (S.section === 'settle') S.env ? lockView() : emptyView(); });
   };
 
   // 여행 계획 엑셀(앱정보 시트)·명산100 CSV를 읽어 여행 저장소에 올림
@@ -605,7 +615,41 @@
   }
 
   // ---------- 시작 ----------
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.env) load(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.env && S.data) load(true); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-  load(true);
+  boot();
+
+  // ---------- 가족 로그인 ----------
+  function boot() {
+    main.innerHTML = '<div class="empty">가족노트를 여는 중입니다…</div>';
+    loadFamily().then(m => m.onFamily(f => {
+      famState = f;
+      const k = [f.state, f.user && f.user.uid, f.name, f.role].join('|');
+      if (k === famKey) return; famKey = k;
+      if (f.state === 'out') { S.data = null; return famLogin(); }
+      if (f.state === 'in' && !f.name) return pickName();
+      render();
+    })).catch(e => { main.innerHTML = `<div class="lock"><h2>연결하지 못했습니다</h2><p>인터넷 연결을 확인하고 다시 열어 주세요.<br>${esc(e.message)}</p><button class="btn" onclick="location.reload()">다시 시도</button></div>`; });
+  }
+  function famLogin() {
+    renderStamp(); renderSections(); renderTabbar();
+    $('.brand h1').textContent = '가족노트';
+    main.innerHTML = `<div class="lock"><h2>가족 로그인</h2><p>가족 계정으로 로그인해 주세요. 한 번 하면 이 기기에서 계속 유지됩니다.</p>
+      <input class="input" id="fEmail" type="email" autocomplete="username" placeholder="이메일">
+      <input class="input" id="fPw" type="password" autocomplete="current-password" placeholder="비밀번호" enterkeyhint="go">
+      <div class="err" id="fErr"></div><button class="btn" id="fGo">로그인</button></div>`;
+    const go = async () => {
+      const e = $('#fEmail').value.trim(), p = $('#fPw').value; if (!e || !p) return;
+      $('#fGo').disabled = true; $('#fErr').textContent = '확인 중…';
+      try { await famMod.fam.api.signIn(e, p); }
+      catch (x) { $('#fErr').textContent = /invalid|wrong|user-not-found/.test(x.code || '') ? '이메일이나 비밀번호가 맞지 않습니다.' : '로그인하지 못했습니다: ' + (x.code || x.message); $('#fGo').disabled = false; }
+    };
+    $('#fGo').onclick = go; $('#fPw').onkeydown = e => { if (e.key === 'Enter') go(); };
+  }
+  function pickName() {
+    renderSections();
+    const names = famState.role === 'parent' ? famMod.PARENTS : famMod.KIDS;
+    main.innerHTML = `<div class="lock"><h2>누구세요?</h2><p>기록에 표시할 이름을 한 번만 골라 주세요.</p><div class="row2">${names.map(n => `<button class="btn" data-me="${n}">${n}</button>`).join('')}</div></div>`;
+    main.querySelectorAll('[data-me]').forEach(b => b.onclick = () => famMod.fam.api.merge('users/' + famState.user.uid, { name: b.dataset.me }).catch(e => toast('저장하지 못했습니다: ' + (e.code || e.message))));
+  }
 })();

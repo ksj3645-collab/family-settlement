@@ -10,9 +10,7 @@
  *   meta/m100        {list:[[산이름, 인증일], ...]}  BAC 앱 기준 목록
  *   users/<uid>      {name:'김성진'|'강아라'}  처음 로그인할 때 고름 (후기·사진 이름 표시)
  * '월 고정비로 넣기'를 체크하면 PC 자동 반영 프로그램이 정산 엑셀 '대리운전 고정비' 표에 넣고 status를 '반영'으로 바꿉니다. */
-import { FIREBASE_CONFIG } from './travel-config.js';
-
-const FB = 'https://www.gstatic.com/firebasejs/13.4.0/';
+import { initFamily, onFamily, fam } from './family.js';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
 const ts = s => { const [d, t = '00:00'] = String(s).split(' '); const [y, m, dd] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, m - 1, dd, h || 0, mi || 0).getTime(); };
@@ -32,59 +30,35 @@ const D = { plans: {}, recs: {}, photos: {}, reviews: {}, m100: {}, users: {}, b
 let api = null, user = null, authState = 'loading', host = null, view = 'list', mFilter = 'all', dayPick = {};
 const listeners = [];
 
+// 로그인·저장소는 family.js(가족노트 공통)가 맡고, 여기서는 여행 자료만 구독합니다.
 async function initStore() {
-  if (!FIREBASE_CONFIG) return initDemo();
-  const [{ initializeApp }, A, F] = await Promise.all([import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]);
-  const app = initializeApp(FIREBASE_CONFIG);
-  const auth = A.getAuth(app);
-  await A.setPersistence(auth, A.browserLocalPersistence).catch(() => { });
-  const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() });
-  // Firestore 는 배열 안의 배열을 못 받으므로 {_a:[...]} 로 감싸 저장하고 읽을 때 되돌립니다.
-  const enc = v => Array.isArray(v) ? v.map(x => Array.isArray(x) ? { _a: enc(x) } : enc(x)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) : v;
-  const dec = v => Array.isArray(v) ? v.map(dec) : v && typeof v === 'object' ? (Array.isArray(v._a) && Object.keys(v).length === 1 ? dec(v._a) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dec(x)]))) : v;
-  api = {
-    signIn: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
-    signOut: () => A.signOut(auth),
-    merge: (path, data) => F.setDoc(F.doc(db, path), enc(data), { merge: true }),
-    set: (path, data) => F.setDoc(F.doc(db, path), enc(data)),
-    del: path => F.deleteDoc(F.doc(db, path)),
-    add: (col, data) => F.addDoc(F.collection(db, col), enc(data)),
-    removeField: (path, field) => F.updateDoc(F.doc(db, path), { [field]: F.deleteField() }),
-    watch: (col, cb) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => [d.id, dec(d.data())])), e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); })
-  };
-  A.onAuthStateChanged(auth, u => {
-    listeners.splice(0).forEach(f => f());
-    user = u; authState = u ? 'in' : 'out';
-    if (u) subscribe();
-    draw();
+  await initFamily();
+  onFamily(f => {
+    api = f.api; const was = user && user.uid;
+    user = f.state === 'in' ? f.user : null; authState = f.state;
+    if (user && was !== user.uid) { listeners.splice(0).forEach(x => x()); if (api.demo) seedDemo(); subscribe(); }
+    if (!user) listeners.splice(0).forEach(x => x());
+    draw(true);
   });
 }
 function subscribe() {
   const put = key => rows => { D[key] = Object.fromEntries(rows); D.ready = true; draw(true); };
-  listeners.push(api.watch('users', put('users')), api.watch('plans', put('plans')), api.watch('recs', put('recs')), api.watch('reviews', put('reviews')), api.watch('m100', put('m100')),
-    api.watch('photos', rows => { const g = {}; rows.forEach(([id, p]) => (g[p.trip] = g[p.trip] || []).push({ id, ...p })); Object.values(g).forEach(a => a.sort((x, y) => String(x.at).localeCompare(String(y.at)))); D.photos = g; draw(true); }),
-    api.watch('meta', rows => { const m = rows.find(r => r[0] === 'm100'); D.base = m ? m[1].list || [] : []; draw(true); }));
+  const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
+  listeners.push(api.watch('users', put('users'), err), api.watch('plans', put('plans'), err), api.watch('recs', put('recs'), err), api.watch('reviews', put('reviews'), err), api.watch('m100', put('m100'), err),
+    api.watch('photos', rows => { const g = {}; rows.forEach(([id, p]) => (g[p.trip] = g[p.trip] || []).push({ id, ...p })); Object.values(g).forEach(a => a.sort((x, y) => String(x.at).localeCompare(String(y.at)))); D.photos = g; draw(true); }, err),
+    api.watch('meta', rows => { const m = rows.find(r => r[0] === 'm100'); D.base = m ? m[1].list || [] : []; draw(true); }, err));
 }
-// 미리보기: travel-demo.local.js 가 window.TRAVEL_DEMO 를 넣어 주면 그 자료로 동작(저장은 이 화면에서만)
-function initDemo() {
-  const s = window.TRAVEL_DEMO || { plans: [], m100: [] };
-  D.plans = Object.fromEntries(s.plans.map(p => [p.id, p])); D.base = s.m100; D.recs = s.recs || {}; D.ready = true;
-  user = { email: 'demo', uid: 'demo' }; authState = 'in';
-  const setPath = (path, data, merge) => { const [c, id] = path.split('/'); const cur = D[c === 'meta' ? '_meta' : c] || (D[c] = {}); cur[id] = merge ? deepMerge(cur[id] || {}, data) : data; if (c === 'meta' && id === 'm100') D.base = data.list; draw(true); };
-  api = {
-    demo: true, signIn: async () => { }, signOut: async () => { },
-    merge: async (p, d) => setPath(p, d, true), set: async (p, d) => setPath(p, d, false),
-    del: async p => { const [c, id] = p.split('/'); delete D[c][id]; draw(true); },
-    add: async (c, d) => { if (c === 'photos') (D.photos[d.trip] = D.photos[d.trip] || []).push({ id: 'p' + Date.now(), ...d }); draw(true); },
-    removeField: async (p, f) => { const [c, id] = p.split('/'); if (D[c][id]) delete D[c][id][f]; draw(true); },
-    watch: () => () => { }
-  };
+// 미리보기: travel-demo.local.js 가 window.TRAVEL_DEMO 를 넣어 주면 그 자료를 메모리 저장소에 넣음
+function seedDemo() {
+  const s = window.TRAVEL_DEMO; if (!s || api.mem.plans) return;
+  s.plans.forEach(p => api.set('plans/' + p.id, p)); api.set('meta/m100', { list: s.m100 });
+  Object.entries(s.recs || {}).forEach(([id, r]) => api.set('recs/' + id, r));
 }
-function deepMerge(a, b) { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? deepMerge(a[k], b[k]) : b[k]; return o; }
+const kid = () => fam.role === 'kid';
 
 const rec = id => D.recs[id] || {};
 const trips = () => Object.values(D.plans).sort((a, b) => ts(b.start) - ts(a.start));
-const myName = () => (user && (D.users[user.uid] || {}).name) || '';
+const myName = () => fam.name || (user && (D.users[user.uid] || {}).name) || '';
 const fail = e => toast('저장하지 못했습니다' + (e && e.code === 'permission-denied' ? ' (권한 없음)' : ''));
 function toast(t) { let el = document.getElementById('tvToast'); if (!el) { el = document.createElement('div'); el.id = 'tvToast'; el.className = 'tv-toast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2200); }
 
@@ -108,6 +82,7 @@ function mDates() { const au = mAuto(); return D.base.map((m, i) => m[1] || (D.m
 // ---------- 화면 ----------
 function draw(keep) {
   if (!host) return;
+  host.classList.toggle('kid', kid());
   const y = scrollY;
   if (authState === 'loading') host.innerHTML = `<div class="empty">여행 자료를 불러오는 중입니다…</div>`;
   else if (authState === 'out') host.innerHTML = loginView();
@@ -135,16 +110,16 @@ function listView() {
   const years = [...new Set(T.map(t => t.start.slice(0, 4)))];
   return `
   <section class="hero tv-hero">
-    <div class="eyebrow">${next ? "다음 여행" : "우리 부부 여행"}</div>
+    <div class="eyebrow">${next ? "다음 여행" : "우리 가족 여행"}</div>
     ${next ? `<div class="big num">${dleft > 0 ? 'D-' + dleft : dleft === 0 ? 'D-day' : '여행 중'}</div><div class="sub">${esc(next.title)} · ${esc(next.dateText)}</div>`
       : `<div class="big num">${done.length}<small>번</small></div><div class="sub">다녀온 여행 · 계획 ${T.length}번</div>`}
-    <div class="grid3"><div><span>다녀온 여행</span><b class="num">${done.length}번</b></div><div><span>다녀온 경비</span><b class="num">${won(spent)}</b></div><div><span>명산100</span><b class="num">${mDone}/${tot}</b></div></div>
+    <div class="grid3"><div><span>다녀온 여행</span><b class="num">${done.length}번</b></div><div class="tv-money"><span>다녀온 경비</span><b class="num">${won(spent)}</b></div><div><span>명산100</span><b class="num">${mDone}/${tot}</b></div></div>
   </section>
   <button class="card tv-mlink" data-go="m100"><div class="ch"><h3>블랙야크 명산100</h3><span class="badge ok">${Math.round(mDone / tot * 100)}%</span></div>
     <div class="mini ok"><i style="width:${mDone / tot * 100}%"></i></div><div class="tv-sub">인증 ${mDone}개 · 남은 산 ${tot - mDone}개 · 목록 보기 →</div></button>
   ${years.map(yr => `<div class="sec">${yr}년</div>${T.filter(t => t.start.startsWith(yr)).map(tripCard).join('')}`).join('') || `<div class="card empty">아직 올린 여행 계획이 없습니다.<br>메뉴 ⋯ → '여행 계획 올리기'에서 엑셀을 올려 주세요.</div>`}
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
-  <p class="note">완료·경비·사진·후기는 두 분이 같이 보는 곳에 저장됩니다.${api && api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
+  <p class="note">완료·사진·후기는 가족이 같이 보는 곳에 저장됩니다.${api && api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
 }
 function tripCard(t) {
   const r = rec(t.id), ph = (D.photos[t.id] || [])[0];
@@ -155,7 +130,7 @@ function tripCard(t) {
     <div class="ch"><small>${esc(t.dateText)} · ${esc(t.nights)}</small>${r.done ? `<span class="badge ok">다녀옴 ${esc(mdK(r.done).replace('월 ', '.').replace('일', ''))}</span>` : left > 0 ? `<span class="badge">D-${left}</span>` : ''}</div>
     <h3>${esc(t.title)}</h3>
     <div class="tv-route">${(t.stops || []).map(s => esc(s[0])).join(' → ')}</div>
-    <div class="tv-bot"><b class="num">${won(r.actual ?? planSum(t))}<small class="u">원</small></b><span>${r.actual != null ? '실제 경비' : '계획 경비'} ${st}</span></div>
+    <div class="tv-bot tv-money"><b class="num">${won(r.actual ?? planSum(t))}<small class="u">원</small></b><span>${r.actual != null ? '실제 경비' : '계획 경비'} ${st}</span></div>
   </button>`;
 }
 
@@ -182,20 +157,20 @@ function detailView(t) {
     ${h.memo ? `<div class="callout">${esc(h.memo)}</div>` : ''}</div>` : ''}
   ${days.length ? `<div class="sec">일정</div>
   ${days.length > 1 ? `<div class="seg tv-days">${days.map((d, i) => `<button data-day="${i}" aria-pressed="${i === di}">${esc(d.n)}</button>`).join('')}</div>` : ''}
-  ${days.filter((_, i) => i === di).map(d => `<div class="card"><div class="ch"><h3>${esc(d.n)} · ${esc(d.w)}</h3><small>${won(sumDay(d.n))}원</small></div>
+  ${days.filter((_, i) => i === di).map(d => `<div class="card"><div class="ch"><h3>${esc(d.n)} · ${esc(d.w)}</h3><small class="tv-money">${won(sumDay(d.n))}원</small></div>
     ${d.sum ? `<p class="tv-p">${esc(d.sum)}</p>` : ''}
     ${d.items.map(it => `<div class="tv-it ${esc(it.kind)}"><time>${esc(it.t)}</time><div><b>${esc(it.place)}</b>
       <span>${esc(it.todo)}${it.dur ? ` · ${esc(it.dur)}` : ''}</span>${it.memo ? `<em>${esc(it.memo)}</em>` : ''}
-      ${it.addr ? `<small>${esc(it.addr)}</small>${links(it)}` : ''}</div>${it.cost != null ? `<b class="num tv-c">${won(it.cost)}</b>` : '<span></span>'}</div>`).join('')}
+      ${it.addr ? `<small>${esc(it.addr)}</small>${links(it)}` : ''}</div>${it.cost != null ? `<b class="num tv-c tv-money">${won(it.cost)}</b>` : '<span></span>'}</div>`).join('')}
   </div>`).join('')}` : ''}
-  <div class="sec">경비</div>
+  <div class="tv-money"><div class="sec">경비</div>
   <div class="card">
     <div class="kv"><span>계획 경비 (2인)</span><b class="num">${won(planSum(t))}원</b></div>
     ${t.costNote ? `<div class="tv-sub">${esc(t.costNote)}</div>` : ''}
     <div class="field"><label for="tvAct">실제 쓴 돈</label><div class="tv-row"><input class="input num" id="tvAct" inputmode="numeric" placeholder="예: 215000" value="${r.actual ?? ''}"><button class="btn tv-save" data-act="actual">저장</button></div></div>
     <div class="tv-sub">${r.actual != null ? (r.actual > planSum(t) ? `계획보다 ${won(r.actual - planSum(t))}원 더 썼어요.` : r.actual < planSum(t) ? `계획보다 ${won(planSum(t) - r.actual)}원 아꼈어요.` : '계획과 똑같이 썼어요.') : '다녀와서 실제 금액을 넣으면 계획과 비교해 드려요.'}</div>
     ${settleBox(t, r)}
-  </div>
+  </div></div>
   <div class="sec">사진</div>
   <div class="card"><div class="tv-photos">${(D.photos[t.id] || []).map(p => `<figure><img src="${p.data}" alt="여행 사진" data-zoom="${esc(p.id)}">${p.by === (user && user.uid) || api.demo ? `<button data-delph="${esc(p.id)}" aria-label="사진 지우기">✕</button>` : ''}</figure>`).join('') || '<div class="tv-sub">아직 사진이 없습니다. 첫 사진이 목록 카드 표지가 됩니다.</div>'}</div>
     <label class="btn ghost tv-upl">사진 올리기<input type="file" id="tvUpl" accept="image/*" multiple hidden></label><div class="tv-sub" id="tvPhMsg"></div></div>
@@ -356,8 +331,8 @@ function serial(n) { const d = new Date(Math.round((n - 25569) * 86400000)); con
 // ---------- 앱에 연결 ----------
 let started = false;
 export function mount(el) {
-  host = el;
-  if (!started) { started = true; initStore().then(() => draw()).catch(e => { authState = 'in'; D.err = '여행 저장소에 연결하지 못했습니다: ' + e.message; draw(); }); }
+  host = el; el.classList.toggle('kid', kid());
+  if (!started) { started = true; initStore().then(() => draw()).catch(e => { authState = 'in'; api = api || { demo: true }; D.err = '여행 저장소에 연결하지 못했습니다: ' + e.message; draw(); }); }
   draw();
 }
 export function unmount() { host = null; }
