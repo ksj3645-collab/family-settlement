@@ -23,8 +23,8 @@ service cloud.firestore {
     }
     match /m100/{id} { allow read: if family(); allow write: if parent(); }
     // 사진·후기·책: 가족 모두 쓰고, 자기 것만 지움
-    match /photos/{id} { allow read: if family(); allow create: if family() && request.resource.data.by == request.auth.uid; allow delete: if parent() || resource.data.by == request.auth.uid; }
-    match /reviews/{id} { allow read: if family(); allow write: if family() && id.matches('.*__' + request.auth.uid); }
+    match /photos/{id} { allow read: if family(); allow create: if parent() || (kid() && request.resource.data.by == request.auth.uid); allow delete: if parent() || resource.data.by == request.auth.uid; }
+    match /reviews/{id} { allow read: if family(); allow write: if parent() || (kid() && id.matches('.*__' + request.auth.uid)); }
     match /books/{id} { allow read: if family(); allow create: if family() && mine(); allow update, delete: if family() && wasMine(); }
     // 이름·칭호: 자기 문서만
     match /users/{uid} { allow read: if family(); allow write: if family() && request.auth.uid == uid; }
