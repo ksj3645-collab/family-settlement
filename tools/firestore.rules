@@ -8,9 +8,13 @@ service cloud.firestore {
     function family() { return parent() || kid(); }
     function mine() { return request.auth.uid == request.resource.data.uid; }
     function wasMine() { return request.auth.uid == resource.data.uid; }
+    // 성진 전용 '내 대시보드'(2026-12-15): 성진 이메일만 읽기. 쓰기는 PC 자동반영(서비스 계정, 규칙 적용 안 받음)만
+    function owner() { return request.auth != null && request.auth.token.email == '부모1이메일'; }
 
     // 부모만: 역할 확인용 문서, 여행 계획·경비·고정비, 명산 목록, 보상·지급, 깜짝 배지
-    match /roles/{id} { allow read, write: if parent(); }
+    match /roles/{id} { allow read, write: if parent() && id != 'owner'; }
+    match /roles/owner { allow read: if owner(); }
+    match /owner/{id} { allow read: if owner(); }
     match /plans/{id} { allow read: if family(); allow write: if parent(); }
     match /meta/{id} { allow read: if family(); allow write: if parent(); }
     match /rewards/{id} { allow read: if family(); allow write: if parent(); }

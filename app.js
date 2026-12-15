@@ -21,13 +21,16 @@
   let travelMod = null, booksMod = null;
   const loadTravel = () => travelMod ? Promise.resolve(travelMod) : import('./travel.js').then(m => (travelMod = m));
   const loadBooks = () => booksMod ? Promise.resolve(booksMod) : import('./books.js').then(m => (booksMod = m));
-  const SECTIONS = [['settle', '대리운전 정산'], ['travel', '여행'], ['books', '독서']];
-  const TITLES = { settle: '대리운전 정산', travel: '우리 가족 여행', books: '우리집 책장' };
-  const allowed = () => famState && famState.role === 'parent' ? ['settle', 'travel', 'books'] : ['travel', 'books'];
+  // 성진 전용 'Monthly · 월 운용'(2026-12-15): roles/owner 가 읽히는 계정에만 메뉴가 보이고, 값은 Firestore owner 컬렉션(성진만 읽기)
+  let dashMod = null;
+  const loadDash = () => dashMod ? Promise.resolve(dashMod) : import('./dash.js').then(m => (dashMod = m));
+  const SECTIONS = [['settle', '대리운전 정산'], ['dash', 'Monthly'], ['travel', '여행'], ['books', '독서']];
+  const TITLES = { settle: '대리운전 정산', dash: '월 운용', travel: '우리 가족 여행', books: '우리집 책장' };
+  const allowed = () => famState && famState.role === 'parent' ? (famState.owner ? ['settle', 'dash', 'travel', 'books'] : ['settle', 'travel', 'books']) : ['travel', 'books'];
   function renderSections() {
     const el = $('#sections'); if (!el) return;
     el.hidden = !signedIn();
-    el.innerHTML = SECTIONS.filter(([k]) => allowed().includes(k)).map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${t}</button>`).join('');
+    el.innerHTML = SECTIONS.filter(([k]) => allowed().includes(k)).map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${k === 'settle' && allowed().length > 3 ? '정산' : t}</button>`).join('');
     el.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
       if (S.section === b.dataset.sec) { if (travelMod && S.section === 'travel') { travelMod.backToList(); render(); } if (booksMod && S.section === 'books') { booksMod.backToTop(); render(); } return; }
       S.section = b.dataset.sec; store.set(LS.section, S.section); render(); window.scrollTo({ top: 0 });
@@ -162,10 +165,11 @@
     renderTabbar();
     if (S.section !== 'travel' && travelMod) travelMod.unmount();
     if (S.section !== 'books' && booksMod) booksMod.unmount();
-    if (S.section === 'travel' || S.section === 'books') {
+    if (S.section !== 'dash' && dashMod) dashMod.unmount();
+    if (S.section === 'travel' || S.section === 'books' || S.section === 'dash') {
       main.innerHTML = '<div class="empty">여는 중입니다…</div>';
       const sec = S.section;
-      (sec === 'travel' ? loadTravel() : loadBooks()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
+      (sec === 'travel' ? loadTravel() : sec === 'books' ? loadBooks() : loadDash()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
       return;
     }
     if (!S.data) { if (!S.loading) { S.loading = true; load(true).finally(() => { S.loading = false; }); } return; }
@@ -624,7 +628,7 @@
     main.innerHTML = '<div class="empty">가족노트를 여는 중입니다…</div>';
     loadFamily().then(m => m.onFamily(f => {
       famState = f;
-      const k = [f.state, f.user && f.user.uid, f.name, f.role].join('|');
+      const k = [f.state, f.user && f.user.uid, f.name, f.role, f.owner].join('|');
       if (k === famKey) return; famKey = k;
       if (f.state === 'out') { S.data = null; return famLogin(); }
       if (f.state === 'in' && !f.name) return pickName();
