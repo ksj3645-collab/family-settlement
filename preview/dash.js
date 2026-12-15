@@ -33,21 +33,9 @@ function css() {
 .db-grid b small{font-size:12px;font-weight:600;margin-left:2px}
 .db-grid .hl{background:var(--pri-soft)} .db-grid .hl b{color:var(--pri)}
 .db-note{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:10px}
-.db-wk{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;gap:4px;font-size:12.5px;padding:8px 0;border-top:1px solid var(--line2);align-items:center}
-.db-wk.h{border-top:0;font-size:11px;color:var(--muted);font-weight:700;padding-top:0}
-.db-wk>:not(:first-child){text-align:right}
-.db-wk .sj{color:var(--sj)} .db-wk .ar{color:var(--ar)}
-.db-wk.now{background:var(--pri-soft);border-radius:10px;padding:8px 6px;margin:0 -6px;border-top-color:transparent}
-.db-stack{display:flex;height:14px;border-radius:8px;overflow:hidden;background:var(--chip);margin:4px 0 12px}
-.db-stack i{display:block;height:100%}
 .db-leg{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:13.5px}
 .db-leg em{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:7px;vertical-align:0}
 .db-leg small{color:var(--muted);font-size:11.5px;margin-left:6px}
-.db-bank{display:grid;grid-template-columns:76px 1fr auto;gap:10px;align-items:center;padding:7px 0;font-size:13.5px}
-.db-bank .t{height:10px;border-radius:6px;background:var(--chip);overflow:hidden}
-.db-bank .t i{display:block;height:100%;background:linear-gradient(90deg,#8cc8f0,#4b9fe0);border-radius:6px}
-.db-bank b{font-weight:700;min-width:84px;text-align:right}
-.db-sub{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;padding:4px 0 2px}
 .db-chart{display:flex;align-items:flex-end;gap:10px;height:150px;padding:18px 2px 0;border-bottom:1px solid var(--line)}
 .db-chart .m{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end}
 .db-chart .bs{display:flex;gap:3px;align-items:flex-end;height:100%;width:100%;justify-content:center}
@@ -81,12 +69,7 @@ function seedDemo(api) {
   const prev = k => { const d = new Date(y, mm - 1 - k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   api.set('owner/dash-' + m, {
     month: m, income: 4200000, expense: 3650000, balance: 550000, incomeMoM: -0.081, expenseMoM: 0.034, surplusRate: 0.131,
-    breakdown: [{ name: '대출 납입', amt: 1500000 }, { name: '고정비', amt: 1200000 }, { name: '카드 일반사용·할부', amt: 950000 }],
     drive: { more: 120000, sjUnpaid: 0, arUnpaid: 300000, split: '비용 확정 대기', note: '월말까지 남은 돈은 보관합니다. (예시 문구)' },
-    weeks: [{ period: mm + '/1 ~ ' + mm + '/7', income: 400000, cum: 400000, sj: 200000, ar: 500000 }, { period: mm + '/8 ~ ' + mm + '/14', income: 380000, cum: 780000, sj: 0, ar: 300000 },
-      { period: mm + '/15 ~ ' + mm + '/21', income: 400000, cum: 1180000, sj: 0, ar: 300000 }, { period: mm + '/22 ~ ' + mm + '/28', income: 400000, cum: 1580000, sj: 0, ar: 300000 }],
-    banks: [{ name: '가 은행', amt: 1600000 }, { name: '나 은행', amt: 1000000 }, { name: '다 은행', amt: 500000 }, { name: '라 은행', amt: 350000 }, { name: '마 은행', amt: 200000 }],
-    otherBanks: 0, card: { name: '카드 (가 은행에 포함)', amt: 90000 }, bankTotal: 3650000,
     check: '입력 확인: 예시 카드 금액 공란 · 비용이 없으면 0 입력', driveActual: 780000, driveForecast: 800000, syncedAt: new Date().toISOString()
   });
   api.set('owner/year-' + y, { year: String(y), months: [3, 2, 1, 0].map(k => ({ m: prev(k), income: [4800000, 4500000, 4570000, 4200000][3 - k], expense: [3700000, 3800000, 3530000, 3650000][3 - k], surplus: 0 })).filter(x => x.m.startsWith(String(y))) });
@@ -127,30 +110,6 @@ function draw() {
         <div><span>강아라 미지급</span><b class="num" style="color:var(--ar)">${amt(dr.arUnpaid, '원')}</b></div>
       </div>${dr.note ? `<div class="db-note">${esc(dr.note)}</div>` : ''}</section>`;
 
-  const today = new Date(), md = (today.getMonth() + 1) + '/' + today.getDate();
-  const inWeek = p => { const mt = String(p).match(/(\d+)\/(\d+)\s*~\s*(\d+)\/(\d+)/); if (!mt || m !== thisMonth()) return false;
-    const y = today.getFullYear(), a = new Date(y, mt[1] - 1, +mt[2]), b = new Date(+mt[3] < +mt[1] ? y + 1 : y, mt[3] - 1, +mt[4]); const t = new Date(y, today.getMonth(), today.getDate()); return t >= a && t <= b; };
-  const weeks = (d.weeks || []).length ? `<section class="card"><div class="ch"><h3>주간 흐름</h3><small>미지급은 정산주 종료일 기준</small></div>
-      <div class="db-wk h"><span>정산 기간</span><span>주간 수입</span><span>성진 미지급</span><span>아라 미지급</span></div>
-      ${d.weeks.map(w => `<div class="db-wk num ${inWeek(w.period) ? 'now' : ''}"><span>${esc(w.period)}</span><span>${amt(w.income)}</span><span class="sj">${amt(w.sj)}</span><span class="ar">${amt(w.ar)}</span></div>`).join('')}
-      <div class="db-sub"><span>월 누적 수입</span><b class="num">${amt(d.weeks[d.weeks.length - 1].cum, '원')}</b></div></section>` : '';
-
-  const COL = ['#2f6fde', '#ff6b4a', '#f5b041'];
-  const bd = (d.breakdown || []).filter(x => x && x.name);
-  const bdSum = bd.reduce((s, x) => s + (isNum(x.amt) ? x.amt : 0), 0);
-  const spend = bd.length ? `<section class="card"><div class="ch"><h3>지출 구성</h3><small>합계 ${won(bdSum)}원</small></div>
-      <div class="db-stack">${bd.map((x, k) => isNum(x.amt) && bdSum ? `<i style="width:${(x.amt / bdSum * 100).toFixed(1)}%;background:${COL[k % 3]}"></i>` : '').join('')}</div>
-      ${bd.map((x, k) => `<div class="db-leg"><span><em style="background:${COL[k % 3]}"></em>${esc(x.name)}${isNum(x.amt) && bdSum ? `<small>${Math.round(x.amt / bdSum * 100)}%</small>` : ''}</span><b class="num">${amt(x.amt)}</b></div>`).join('')}
-      <div class="db-note">카드 고정비는 고정비에 한 번만 포함합니다.</div></section>` : '';
-
-  const bk = (d.banks || []).filter(x => x && x.name);
-  const bkMax = Math.max(1, ...bk.map(x => isNum(x.amt) ? x.amt : 0));
-  const banks = bk.length ? `<section class="card"><div class="ch"><h3>통장별 준비금액</h3><small>이달 이체·결제</small></div>
-      ${bk.map(x => `<div class="db-bank"><span>${esc(x.name)}</span><div class="t"><i style="width:${isNum(x.amt) ? (x.amt / bkMax * 100).toFixed(1) : 0}%"></i></div><b class="num">${amt(x.amt)}</b></div>`).join('')}
-      ${isNum(d.otherBanks) && d.otherBanks ? `<div class="db-sub"><span>기타 통장</span><span class="num">${won(d.otherBanks)}</span></div>` : ''}
-      ${d.card && d.card.name ? `<div class="db-sub"><span>${esc(d.card.name)}</span><span class="num">${amt(d.card.amt)}</span></div>` : ''}
-      <div class="kv total"><span>준비금 합계</span><span class="num">${amt(d.bankTotal, '원')}</span></div></section>` : '';
-
   const yr = (D.year[m.slice(0, 4)] || {}).months || [];
   const yMax = Math.max(1, ...yr.flatMap(x => [x.income, x.expense].filter(isNum)));
   const h = x => isNum(x) ? Math.max(2, x / yMax * 100).toFixed(1) : 0;
@@ -161,7 +120,7 @@ function draw() {
 
   host.innerHTML = `<div class="db">
     <div class="mnav"><h2>${ymTxt(m)}</h2><div class="arrows"><button data-mv="-1" ${i <= 0 ? 'disabled' : ''} aria-label="이전 달">‹</button><button data-mv="1" ${i >= ms.length - 1 ? 'disabled' : ''} aria-label="다음 달">›</button></div></div>
-    ${warn}${hero}${drive}${weeks}${spend}${banks}${trend}
+    ${warn}${hero}${drive}${trend}
     <div class="db-foot">성진님 계정에서만 보이는 화면입니다.<br>엑셀에서 이 달을 선택해 저장한 값 · ${stamp(d.syncedAt)} 반영<br>다른 달은 엑셀에서 그 달을 고르고 저장하면 생깁니다.</div></div>`;
   host.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + (+b.dataset.mv); if (ms[j]) { D.month = ms[j]; draw(); window.scrollTo({ top: 0 }); } });
 }
