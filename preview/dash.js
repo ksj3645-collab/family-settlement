@@ -85,17 +85,19 @@ function pick() {
 function draw() {
   if (!host) return;
   if (D.err) { host.innerHTML = `<div class="empty">${esc(D.err)}</div>`; return; }
-  if (!D.ready) { host.innerHTML = '<div class="empty">대시보드를 불러오는 중입니다…</div>'; return; }
+  if (!D.ready) { host.innerHTML = '<div class="empty">월 운용 자료를 불러오는 중입니다…</div>'; return; }
   const m = D.month = pick();
-  if (!m) { host.innerHTML = `<div class="card"><h3>아직 올라온 대시보드가 없습니다</h3><p class="db-note">PC에서 수입정산 엑셀을 저장하면 10분 안에 이 화면에 나타납니다.</p></div>`; return; }
+  if (!m) { host.innerHTML = `<div class="card"><h3>아직 올라온 월 운용 자료가 없습니다</h3><p class="db-note">PC에서 수입정산 엑셀을 저장하면 10분 안에 이 화면에 나타납니다.</p></div>`; return; }
   const d = D.dash[m], ms = months(), i = ms.indexOf(m);
   const dr = d.drive || {};
   const warn = d.check && /입력 확인/.test(d.check) ? `<div class="db-warn">${esc(d.check)}</div>` : '';
 
+  // 운용 목적: 월급 등으로 지출을 다 못 메우면 대리운전을 얼마나 더 해야 마이너스가 안 나는지(엑셀 '더 벌 금액')
+  const short = isNum(d.balance) && d.balance < 0;
   const hero = `<section class="hero">
-      <div class="eyebrow">예상 잔액 · 수입 − 지출</div>
-      <div class="big num">${amt(d.balance, '원')}</div>
-      <div class="sub">${pctTxt(d.surplusRate, '잉여율')} · 계좌 잔고와 다름</div>
+      <div class="eyebrow">이번 달 마이너스 안 나려면 · 대리운전 더 벌 금액</div>
+      <div class="big num">${amt(dr.more, '원')}</div>
+      <div class="sub">예상 잔액(수입 − 지출) ${amt(d.balance, '원')}${short ? ' · 지금 예상으로는 마이너스' : ''} · ${pctTxt(d.surplusRate, '잉여율')}</div>
       <div class="grid3">
         <div><span>가계 수입</span><b class="num">${amt(d.income)}</b><span>${pctTxt(d.incomeMoM, '전월')}</span></div>
         <div><span>가계 지출</span><b class="num">${amt(d.expense)}</b><span>${pctTxt(d.expenseMoM, '전월')}</span></div>
@@ -104,8 +106,7 @@ function draw() {
 
   const drive = `<section class="card"><div class="ch"><h3>대리운전 월간 배분</h3></div>
       <div class="db-grid">
-        <div class="hl"><span>더 벌 금액</span><b class="num">${amt(dr.more, '원')}</b></div>
-        <div><span>6:4 배분금 합계</span><b class="num">${amt(dr.split, isNum(dr.split) ? '원' : '')}</b></div>
+        <div class="hl" style="grid-column:1/-1"><span>6:4 배분금 합계</span><b class="num">${amt(dr.split, isNum(dr.split) ? '원' : '')}</b></div>
         <div><span>김성진 미지급</span><b class="num" style="color:var(--sj)">${amt(dr.sjUnpaid, '원')}</b></div>
         <div><span>강아라 미지급</span><b class="num" style="color:var(--ar)">${amt(dr.arUnpaid, '원')}</b></div>
       </div>${dr.note ? `<div class="db-note">${esc(dr.note)}</div>` : ''}</section>`;
