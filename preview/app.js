@@ -21,11 +21,11 @@
   let travelMod = null, booksMod = null;
   const loadTravel = () => travelMod ? Promise.resolve(travelMod) : import('./travel.js').then(m => (travelMod = m));
   const loadBooks = () => booksMod ? Promise.resolve(booksMod) : import('./books.js').then(m => (booksMod = m));
-  // 성진 전용 '내 대시보드'(2026-12-15): roles/owner 가 읽히는 계정에만 메뉴가 보이고, 값은 Firestore owner 컬렉션(성진만 읽기)
+  // 성진 전용 'Monthly · 월 운용'(2026-12-15): roles/owner 가 읽히는 계정에만 메뉴가 보이고, 값은 Firestore owner 컬렉션(성진만 읽기)
   let dashMod = null;
   const loadDash = () => dashMod ? Promise.resolve(dashMod) : import('./dash.js').then(m => (dashMod = m));
-  const SECTIONS = [['settle', '대리운전 정산'], ['dash', 'Monthly Plan'], ['travel', '여행'], ['books', '독서']];
-  const TITLES = { settle: '대리운전 정산', dash: 'Monthly Plan · 월 운용', travel: '우리 가족 여행', books: '우리집 책장' };
+  const SECTIONS = [['settle', '대리운전 정산'], ['dash', 'Monthly'], ['travel', '여행'], ['books', '독서']];
+  const TITLES = { settle: '대리운전 정산', dash: '월 운용', travel: '우리 가족 여행', books: '우리집 책장' };
   const allowed = () => famState && famState.role === 'parent' ? (famState.owner ? ['settle', 'dash', 'travel', 'books'] : ['settle', 'travel', 'books']) : ['travel', 'books'];
   function renderSections() {
     const el = $('#sections'); if (!el) return;
