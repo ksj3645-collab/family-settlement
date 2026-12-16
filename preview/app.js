@@ -24,9 +24,12 @@
   // 성진 전용 'Monthly · 월 운용'(2026-12-15): roles/owner 가 읽히는 계정에만 메뉴가 보이고, 값은 Firestore owner 컬렉션(성진만 읽기)
   let dashMod = null;
   const loadDash = () => dashMod ? Promise.resolve(dashMod) : import('./dash.js').then(m => (dashMod = m));
-  const SECTIONS = [['dash', 'Monthly'], ['settle', '대리운전 정산'], ['travel', '여행'], ['books', '독서']];
-  const TITLES = { settle: '대리운전 정산', dash: '월 운용', travel: '우리 가족 여행', books: '우리집 책장' };
-  const allowed = () => famState && famState.role === 'parent' ? (famState.owner ? ['dash', 'settle', 'travel', 'books'] : ['settle', 'travel', 'books']) : ['travel', 'books'];
+  // 성진 전용 '대리운전 입력'(2026-12-16): PC에서 일일 수입·송금 기록 입력 → PC 자동반영이 엑셀에 적음
+  let driveMod = null;
+  const loadDrive = () => driveMod ? Promise.resolve(driveMod) : import('./drive.js').then(m => (driveMod = m));
+  const SECTIONS = [['dash', 'Monthly'], ['drive', '입력'], ['settle', '대리운전 정산'], ['travel', '여행'], ['books', '독서']];
+  const TITLES = { settle: '대리운전 정산', dash: '월 운용', drive: '대리운전 입력', travel: '우리 가족 여행', books: '우리집 책장' };
+  const allowed = () => famState && famState.role === 'parent' ? (famState.owner ? ['dash', 'drive', 'settle', 'travel', 'books'] : ['settle', 'travel', 'books']) : ['travel', 'books'];
   function renderSections() {
     const el = $('#sections'); if (!el) return;
     el.hidden = !signedIn();
@@ -166,10 +169,11 @@
     if (S.section !== 'travel' && travelMod) travelMod.unmount();
     if (S.section !== 'books' && booksMod) booksMod.unmount();
     if (S.section !== 'dash' && dashMod) dashMod.unmount();
-    if (S.section === 'travel' || S.section === 'books' || S.section === 'dash') {
+    if (S.section !== 'drive' && driveMod) driveMod.unmount();
+    if (S.section === 'travel' || S.section === 'books' || S.section === 'dash' || S.section === 'drive') {
       main.innerHTML = '<div class="empty">여는 중입니다…</div>';
       const sec = S.section;
-      (sec === 'travel' ? loadTravel() : sec === 'books' ? loadBooks() : loadDash()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
+      (sec === 'travel' ? loadTravel() : sec === 'books' ? loadBooks() : sec === 'drive' ? loadDrive() : loadDash()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
       return;
     }
     if (!S.data) { if (!S.loading) { S.loading = true; load(true).finally(() => { S.loading = false; }); } return; }

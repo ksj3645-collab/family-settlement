@@ -15,6 +15,9 @@ service cloud.firestore {
     match /roles/{id} { allow read, write: if parent() && id != 'owner'; }
     match /roles/owner { allow read: if owner(); }
     match /owner/{id} { allow read: if owner(); }
+    // 성진 전용 '대리운전 입력'(2026-12-16): 웹에서 읽고 쓰기, PC 자동반영(서비스 계정)이 엑셀과 맞춤
+    match /drive/{id} { allow read, write: if owner(); }
+    match /drivepay/{id} { allow read, write: if owner(); }
     match /plans/{id} { allow read: if family(); allow write: if parent(); }
     match /meta/{id} { allow read: if family(); allow write: if parent(); }
     match /rewards/{id} { allow read: if family(); allow write: if parent(); }

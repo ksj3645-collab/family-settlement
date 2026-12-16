@@ -19,6 +19,8 @@ $doneFile = Join-Path $env:TEMP 'travel-sync-done.json'
 try {
   # 성진 전용 '내 대시보드' 값 올리기(2026-12-15 추가). 실패해도 여행비 반영은 계속함
   & $node (Join-Path $toolsDir 'dash-sync.js') | Out-Null
+  # 대리운전 웹 입력 ↔ 엑셀(2026-12-16 추가). 실패해도 여행비 반영은 계속함
+  try { & (Join-Path $toolsDir 'drive-sync.ps1') -Quiet } catch { }
   & $node (Join-Path $toolsDir 'travel-sync.js') plan $planFile | Out-Null
   if ($LASTEXITCODE -ne 0) { Log '여행 저장소를 읽지 못했습니다.'; exit 1 }
   # PowerShell 5.1 은 JSON 배열을 한 덩어리로 돌려주므로 ForEach-Object 로 풀어서 받음
