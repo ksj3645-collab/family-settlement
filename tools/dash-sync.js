@@ -34,18 +34,46 @@ function extractDash(XLSX, wb) {
   if (typeof j4 !== 'number') throw new Error('대시보드 J4(선택 월)를 읽지 못했습니다. 엑셀에서 저장했는지 확인하세요.');
   const month = serialToYM(j4);
 
-  // 월별(12개월): 월정산 시트 4행 날짜, 6 월급, 7 대리운전 배분(예상 포함), 8 보너스, 9 수입 합계, 11 총지출, 12 월 잉여 예상액
-  // 운용 목적(12/16 성진): 지출 − 본업(월급+보너스) = 그 달 마이너스가 안 나려면 필요한 대리운전 배분
+  // 월별(12개월): 월정산 시트. 12/16 개편 후 행: 6 월급, 7 보너스, 8 월급+보너스, 9 총지출, 11 월급으로 모자란 돈,
+  // 12 대리운전으로 벌어야 할 돈(총수입), 13 필요 근무일. 대리운전 배분은 월간리포트 O(월)·Q(김성진 수령액)에서 읽습니다.
+  // 예전 배치(7 배분, 8 보너스, 9 수입 합계, 11 총지출, 12 잉여)도 B열 이름으로 알아봅니다.
   const ms = wb.Sheets['월정산'];
   if (!ms) throw new Error("'월정산' 시트가 없습니다.");
   const mv = (r, c) => { const x = ms[XLSX.utils.encode_cell({ r: r - 1, c })]; return x ? x.v : null; };
   const mn = (r, c) => { const x = mv(r, c); return typeof x === 'number' && isFinite(x) ? Math.round(x) : null; };
+  const label = r => String(mv(r, 1) || '').trim();
+  const isNew = label(8) === '월급+보너스';
+  const R = isNew ? { salary: 6, bonus: 7, expense: 9, short: 11, need: 12, days: 13 } : { salary: 6, drive: 7, bonus: 8, expense: 11 };
+  const mr = wb.Sheets['월간리포트'];
+  const driveOf = serial => {
+    if (!isNew) return null;
+    if (!mr) return 0;
+    for (let r = 3; r <= 60; r++) {
+      const o = mr[XLSX.utils.encode_cell({ r: r - 1, c: 14 })], q = mr[XLSX.utils.encode_cell({ r: r - 1, c: 16 })];
+      if (o && o.v === serial) return q && typeof q.v === 'number' ? Math.round(q.v) : 0;
+    }
+    return 0;
+  };
   const annual = [];
   for (let c = 2; c <= 13; c++) {
-    const d = mv(4, c); if (typeof d !== 'number' || mn(9, c) === null || mn(11, c) === null) continue;
-    annual.push({ m: serialToYM(d), salary: mn(6, c) || 0, drive: mn(7, c) || 0, bonus: mn(8, c) || 0, income: mn(9, c), expense: mn(11, c), surplus: mn(12, c) });
+    const d = mv(4, c); if (typeof d !== 'number' || mn(R.salary, c) === null || mn(R.expense, c) === null) continue;
+    const salary = mn(R.salary, c) || 0, bonus = mn(R.bonus, c) || 0, expense = mn(R.expense, c);
+    const drive = isNew ? driveOf(d) : (mn(R.drive, c) || 0);
+    const income = salary + bonus + drive;
+    const row = { m: serialToYM(d), salary, drive, bonus, income, expense, surplus: income - expense };
+    if (isNew) Object.assign(row, { shortfall: mn(R.short, c), needGross: mn(R.need, c), workDays: mn(R.days, c) });
+    annual.push(row);
   }
-  const dash = {
+  const cur = annual.find(x => x.m === month) || null;
+  const dash = isNew ? {
+    month,
+    income: cur ? cur.income : null, expense: n('F7'), balance: cur ? cur.income - cur.expense : null,
+    incomeMoM: r('P11'), expenseMoM: r('P27'), surplusRate: cur && cur.income ? Math.round((cur.income - cur.expense) / cur.income * 10000) / 10000 : null,
+    needGross: n('J7'), workDays: n('P28'),
+    drive: { more: n('B14'), sjUnpaid: n('E14'), arUnpaid: n('H14'), split: n('K14'), note: s('B15') },
+    check: s('B43'),
+    driveActual: n('E46'), driveForecast: n('L46')
+  } : {
     month,
     income: n('B7'), expense: n('F7'), balance: n('J7'),
     incomeMoM: r('P11'), expenseMoM: r('P27'), surplusRate: r('P28'),
