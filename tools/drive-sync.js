@@ -112,14 +112,19 @@ async function mirror(db, xl) {
   let n = 0;
   for (const [d, o] of Object.entries(xl.days)) {
     const id = 'd-' + d, cur = fsDays[id];
-    if (cur && cur.st === '대기') continue;                 // 웹에서 고친 값이 아직 엑셀에 안 들어감
+    if (cur) continue;                                     // 웹이 원본(2026-12-16 결정): 웹에 있는 날은 엑셀 값으로 덮지 않음
     if (!cur && emptyDay(o)) continue;                     // 빈 날은 만들지 않음
-    if (cur && sameDay(cur, o)) continue;
     await db.put('drive/' + id, Object.assign({}, o, { st: '반영', by: 'excel', at: now })); n++;
   }
   const byRow = {};
   Object.entries(fsPays).forEach(([id, p]) => { if (p.row) byRow[p.row] = [id, p]; });
+  // 엑셀에 적은 뒤 웹 기록만 실패한 송금(대기·행 없음)은 같은 내용의 엑셀 행과 짝지어 '반영'으로 바꿈 → 다음 차례에 또 적는 중복 방지
+  const orphans = Object.entries(fsPays).filter(([, p]) => p.st === '대기' && !p.row);
   for (const [row, p] of Object.entries(xl.pays)) {
+    if (!byRow[row]) {
+      const k = orphans.findIndex(([, q]) => samePay(q, p));
+      if (k >= 0) { const [id, q] = orphans.splice(k, 1)[0]; await db.put('drivepay/' + id, Object.assign({}, q, { st: '반영', row: Number(row), syncedAt: now })); byRow[row] = [id, Object.assign({}, q, { st: '반영' })]; n++; continue; }
+    }
     const hit = byRow[row];
     if (hit && hit[1].st !== '반영') continue;
     if (hit && samePay(hit[1], p)) continue;
