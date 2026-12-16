@@ -103,7 +103,7 @@ const cost = r => r ? COST.reduce((s, k) => s + (r[k] || 0), 0) : 0;
 function summary(m) {
   const ds = daysOf(m), t = today();
   let got = 0, plan = 0, worked = 0;
-  ds.forEach(d => { const r = dayDoc(d); const v = income(r); if (!v) return; if (d > t) plan += v; else { got += v; worked++; } }); // 엑셀 R열(실적/예상)은 날짜로 판단
+  ds.forEach(d => { const r = dayDoc(d); const v = income(r); if (!v) return; if (r.kind === '실적') { got += v; worked++; } else plan += v; }); // 번 돈 = '실적'으로 표시한 날만(2026-12-16 성진님 결정)
   const row = rowOfMonth(m);
   const need = row && typeof row.needGross === 'number' ? row.needGross : null;
   const left = need == null ? null : Math.max(0, need - got);
@@ -130,7 +130,7 @@ function draw(fromData) {
     <div class="mnav"><h2>${ymTxt(m)} <span class="dv-saving" id="dv-saving">${D.saving ? '저장 중…' : ''}</span></h2><div class="arrows"><button data-mv="-1" aria-label="이전 달">‹</button><button data-mv="today">이번 달</button><button data-mv="1" aria-label="다음 달">›</button></div></div>
     <div class="dv-sum">
       <div class="hl"><span>대리운전으로 벌어야 할 돈</span><b class="num">${s.need == null ? '—' : won(s.need) + '<small>원</small>'}</b>${s.need ? `<div class="dv-bar" style="background:rgba(255,255,255,.3)"><i style="width:${pct.toFixed(1)}%;background:#fff"></i></div>` : ''}</div>
-      <div><span>번 돈 (오늘까지)</span><b class="num">${won(s.got)}<small>원</small></b></div>
+      <div><span>번 돈 (실적)</span><b class="num">${won(s.got)}<small>원</small></b></div>
       <div><span>앞으로 더 벌 돈</span><b class="num">${s.left == null ? '—' : won(s.left) + '<small>원</small>'}</b></div>
       <div><span>남은 근무일 (하루 ${won(Math.round(s.avg / 1000) * 1000)}원 기준)</span><b class="num">${s.leftDays == null ? '—' : s.leftDays + '<small>일</small>'}</b></div>
     </div>
@@ -190,6 +190,8 @@ function saveDay(d, patch) {
   if (same) return;
   next.date = d; next.st = '대기'; next.by = 'web'; next.at = new Date().toISOString();
   if (!next.kind) next.kind = d > today() ? '예상' : '실적';
+  // 오늘까지 날짜에 금액을 적으면 실제 번 돈 → '실적'으로 바꿈(계획은 앞날에 '예상'으로)
+  if (!('kind' in patch) && d <= today() && next.kind !== '실적') { next.kind = '실적'; const sel = host && host.querySelector(`tr[data-d="${d}"] select[data-k="kind"]`); if (sel) sel.value = '실적'; }
   COLS.forEach(([k]) => { if (next[k] === undefined) next[k] = null; });
   D.days[d] = next;
   const tr = host && host.querySelector(`tr[data-d="${d}"]`);

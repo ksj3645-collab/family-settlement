@@ -1,5 +1,5 @@
 // 오프라인 지원: 앱 화면은 캐시 우선, 정산 자료는 네트워크 우선(실패 시 마지막 자료)
-const VERSION = 'family-v11';
+const VERSION = 'family-v12';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'crypto.js', 'extract.js', 'manifest.webmanifest', 'travel.js', 'travel.css', 'travel-config.js', 'family.js', 'books.js', 'dash.js', 'drive.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

@@ -246,7 +246,7 @@
         <li>이번 주 시작 전까지 이달에 더 필요했던 돈: ${won(p.remainBefore)}원</li>
         <li>이달 남은 주 수(이번 주 포함): ${p.left}주</li>
         <li>나눈 값을 천원 단위로 올림 → 주 목표 ${won(p.need)}원</li>
-        <li>이달 필요한 돈 = 전월 미송금 + 두 사람 고정비 + 충전비 + 톨비 (엑셀 주간정산 기준)</li></ol></details>`;
+        <li>이달 필요한 돈 = 마이너스 안 나게 대리운전으로 벌어야 할 돈 (엑셀 월정산 기준)</li></ol></details>`;
   }
   function personCard(who, amt, w) {
     const total = w[who + 'Total'], p = total - amt;

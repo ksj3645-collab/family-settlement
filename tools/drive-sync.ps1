@@ -12,6 +12,10 @@ $log = Join-Path $autoSync 'sync.log'
 function Log($t) { Add-Content -Path $log -Value ((Get-Date).ToString() + '  [대리입력] ' + $t) -Encoding UTF8; if (-not $Quiet) { Write-Host $t } }
 
 $node = Get-NodePath
+# node 출력(한글)이 로그에서 깨지지 않게
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+# travel-sync.ps1 이 부를 때는 이미 키가 들어 있음 → 끝나고 지우지 않고 되돌림(여행비 반영이 이어서 씀)
+$prevSA = $env:FIREBASE_SA
 $env:FIREBASE_SA = ConvertTo-Plain (Import-Clixml $keyFile)
 $planFile = Join-Path $env:TEMP 'drive-sync-plan.json'
 $doneFile = Join-Path $env:TEMP 'drive-sync-done.json'
@@ -32,6 +36,6 @@ try {
   $r = Invoke-SettleSync
   Log ('정산 앱 반영: ' + $r.LastLog)
 } finally {
-  Remove-Item Env:FIREBASE_SA -ErrorAction SilentlyContinue
+  if ($prevSA) { $env:FIREBASE_SA = $prevSA } else { Remove-Item Env:FIREBASE_SA -ErrorAction SilentlyContinue }
   Remove-Item $planFile, $doneFile -ErrorAction SilentlyContinue
 }
