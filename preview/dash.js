@@ -118,7 +118,7 @@ function draw() {
     <div class="grid3">
       <div><span>월수입 합계</span><b class="num">${won(r.income)}</b></div>
       <div><span>지출 합계</span><b class="num">${won(r.expense)}</b></div>
-      <div><span>대리운전 필요</span><b class="num">${won(r.driveNeed)}</b></div>
+      <div><span>대리운전 필요</span><b class="num">${won(Math.max(0, -(r.balance || 0)))}</b></div>
     </div>
     </section>`;
 
@@ -153,7 +153,7 @@ function draw() {
   host.innerHTML = `<div class="db">
     <div class="mnav"><h2>${ymTxt(m)}</h2><div class="arrows"><button data-mv="-1" ${i <= 0 ? 'disabled' : ''} aria-label="이전 달">‹</button><button data-mv="1" ${i >= ms.length - 1 ? 'disabled' : ''} aria-label="다음 달">›</button></div></div>
     ${hero}${items}${tr}${chart}${yt}
-    <div class="db-foot">성진님 계정에서만 보이는 화면입니다.<br>대리운전 필요 = 성진·아라 대리운전 고정비와 비용(대리운전 탭에서 자세히)<br>엑셀 대시보드·월별정산 기준 · ${stamp(h.syncedAt)} 반영</div></div>`;
+    <div class="db-foot">성진님 계정에서만 보이는 화면입니다.<br>대리운전 필요 = 수입 − 지출이 마이너스인 금액(플러스인 달은 0)<br>엑셀 대시보드·월별정산 기준 · ${stamp(h.syncedAt)} 반영</div></div>`;
   host.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + (+b.dataset.mv); if (ms[j]) { D.month = ms[j]; draw(); window.scrollTo({ top: 0 }); } });
   host.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { D.month = b.dataset.go; draw(); window.scrollTo({ top: 0 }); });
 }
