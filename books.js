@@ -41,7 +41,12 @@ const CHALLENGES = [
   ['가족에게 책 추천하기', (m, bs) => m.some(b => b.rec)],
   ['올해 안 읽은 분야 도전', (m, bs) => m.some(b => b.genre && !bs.some(x => mm(x) < 12 && x.genre === b.genre))]
 ];
-const missionDone = (mine, all, mo) => { const m = mine.filter(b => mm(b) === mo); return !!(m.length && CHALLENGES[mo - 1][1](m, mine, all)); };
+// 이달의 미션: 부모가 rewards/mission-YYYY-MM {ci(미션 번호), item, amount, who, msg} 로 정함. 안 정한 달은 기본 미션(1~12월 순서)
+const p2 = n => String(n).padStart(2, '0');
+const msOf = (y, mo) => D.rewards[`mission-${y}-${p2(mo)}`] || null;
+const chOf = (y, mo) => { const s = msOf(y, mo); return CHALLENGES[s && s.ci >= 0 && s.ci < CHALLENGES.length ? s.ci : mo - 1]; };
+const mrw = (y, mo) => { const s = msOf(y, mo); return s && s.item ? s : rw('m' + p2(mo)); };
+const missionDone = (mine, all, mo) => { const m = mine.filter(b => mm(b) === mo); return !!(m.length && chOf(String(m[0].date).slice(0, 4), mo)[1](m, mine, all)); };
 const challengesDone = (mine, all) => CHALLENGES.filter((_, i) => missionDone(mine, all, i + 1)).length;
 // 가족 대결: 끝난 달마다 부모 권수 vs 아이 권수
 function teamWins(all, isKid, yr) {
@@ -108,7 +113,7 @@ function levelOf(uid, yb) { const lv = yb.filter(b => b.uid === uid).length; ret
 const RANKS = [
   [0, '하양', 'w', '새싹 독서가', '모든 독서가는 하얀 책갈피에서 시작해요'],
   [5, '노랑', 'y', '견습 독서가', '반짝이는 윗단이 생겨요'],
-  [15, '초록', 'g', '숲길 탐험가', '탐험가의 띠를 둘러요'],
+  [15, '하늘', 'g', '숲길 탐험가', '탐험가의 띠를 둘러요'],
   [30, '파랑', 'b', '별빛 기사', '가슴에 별이 새겨져요'],
   [50, '빨강', 'r', '불꽃 날개', '드디어 날개가 돋아나요'],
   [80, '보라', 'p', '마법 사서', '큰 날개와 은은한 빛'],
@@ -117,7 +122,7 @@ const RANKS = [
   [300, '무지개', 'rb', '전설의 독서가', '무지개빛으로 반짝이는 전설']];
 function rankOf(uid) { const n = Object.values(D.books).filter(b => b.uid === uid).length, i = RANKS.filter(r => r[0] <= n).length - 1; return { n, i, name: RANKS[i][1], cls: RANKS[i][2], title: RANKS[i][3], next: RANKS[i + 1] }; }
 // 계급마다 모양도 진화: 책갈피 → 리본 → 별 → 작은 날개 → 큰 날개 → 왕관 → 빛 → 무지개 반짝임
-const RFILL = { w: '#ffffff', y: '#ffd23f', g: '#2fbf71', b: '#2f8bff', r: '#ff3b5c', p: '#8a4dff', k: '#1a1a1a', au: 'url(#rkAu)', rb: 'url(#rkRb)' };
+const RFILL = { w: '#ffffff', y: '#ffd23f', g: '#36c6f0', b: '#2f8bff', r: '#ff3b5c', p: '#8a4dff', k: '#1a1a1a', au: 'url(#rkAu)', rb: 'url(#rkRb)' };
 function rankSvg(i, cls, big) {
   const W = big ? 64 : 22, fill = RFILL[cls], line = cls === 'w' ? '#b8c2cf' : 'rgba(0,0,0,.25)', deco = cls === 'k' ? '#ffd23f' : '#fff';
   const wingC = cls === 'k' ? '#ffd23f' : i >= 7 ? '#fff6c8' : '#dfe9ff';
@@ -139,7 +144,7 @@ const DEF_REWARD = { crown0: { item: '보상', amount: 100000 } };
 const rw = id => D.rewards[id] || (/^m\d\d$/.test(id) ? D.rewards.mission : DEF_REWARD[id]);
 
 // ---------- 상태 ----------
-const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, ready: false, err: '' };
+const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, reacts: {}, replies: {}, ready: false, err: '' };
 let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', cover = '', listeners = [];
 const yearBooks = y => Object.entries(D.books).map(([id, b]) => ({ id, ...b })).filter(b => String(b.date).startsWith(y));
 const people = () => Object.entries(D.users).map(([uid, v]) => ({ uid, ...v })).filter(p => FAMILY.includes(p.name)).sort((a, b) => FAMILY.indexOf(a.name) - FAMILY.indexOf(b.name));
@@ -157,6 +162,7 @@ async function init() {
       const put = k => rows => { D[k] = Object.fromEntries(rows); D.ready = true; cache.clear(); draw(true); };
       const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
       listeners.push(...['books', 'rewards', 'payouts', 'users', 'custom'].map(k => api.watch(k, put(k), err)));
+      listeners.push(...['reacts', 'replies'].map(k => api.watch(k, put(k), () => { })));   // 규칙 게시 전엔 조용히 빈 값
       if (api.demo && !Object.keys(api.mem.users || {}).length) seedDemo();
     }
     draw(true);
@@ -170,6 +176,7 @@ function seedDemo() {
   [[2, 14], [3, 9], [0, 6], [1, 4]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) { const m = 1 + Math.floor(i * (lastM - 1) / Math.max(n - 1, 1)), t = T[(i + ui * 3) % T.length]; api.add('books', { uid: uid(names[ui]), name: names[ui], title: t[0], genre: t[1], author: t[2], stars: 3 + (i % 3), note: i % 2 ? '생각보다 훨씬 재미있었다' : '', rec: i === 1, date: `${y}-${String(m).padStart(2, '0')}-${String(3 + i).padStart(2, '0')}`, at: new Date(y, m - 1, 3 + i, ui === 2 && i === 2 ? 5 : 21).toISOString() }); } });
   // 지난해 기록 (명예의 전당 예시)
   [[2, 16], [3, 7], [0, 5], [1, 8]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) api.add('books', { uid: uid(names[ui]), name: names[ui], title: T[i % T.length][0], genre: T[i % T.length][1], stars: 4, note: '', date: `${y - 1}-${String(1 + i % 12).padStart(2, '0')}-10`, at: new Date(y - 1, i % 12, 10, 20).toISOString() }); });
+  seedSocial(uid, names);
   api.set('rewards/count1', { item: '문화상품권', amount: 10000 }); api.set('rewards/count2', { item: '치킨', amount: 0 }); api.set('rewards/mission', { item: '문화상품권', amount: 5000 });
   api.add('custom', { to: uid('김대건'), toName: '김대건', name: '시험기간에도 읽은 자', icon: '🛡', note: '중간고사 주간에도 책을 놓지 않았다!', date: `${y}-${String(Math.max(1, lastM - 1)).padStart(2, '0')}-15`, by: '김성진' });
 }
@@ -183,6 +190,7 @@ function draw(keep) {
   else host.innerHTML = `<div class="seg bk-tabs"><button data-bv="shelf" aria-pressed="${view === 'shelf'}">책장</button><button data-bv="year" aria-pressed="${view === 'year'}">한 해 돌아보기</button></div>` + (view === 'year' ? yearView() : shelfView());
   bind();
   if (keep) scrollTo(0, y);
+  if (user && D.ready) setTimeout(checkCelebrate, 300);
 }
 const rewardTxt = r => r ? `${esc(r.item)}${r.amount ? ' ' + won(r.amount) + '원' : ''}` : '';
 const diamond = (cls, inner, big) => `<i class="dm ${cls}${big ? ' big' : ''}"><span>${inner}</span></i>`;
@@ -228,9 +236,9 @@ function shelfView() {
   const sg = season && GROUPS.find(g => g.id === season), sv = sg && valOf(sg, user.uid, yb, year);
   return `
   ${ladderCard(user.uid)}
-  <div class="sec bk-feedsec">가족 책장</div>
+  ${newSocial()}<div class="sec bk-feedsec">가족 책장</div>
   <div class="card">${feed.slice(fpage * PER, fpage * PER + PER).map(b => `<div class="bk-it">${coverImg(b)}<div class="bk-bd"><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
-      <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
+      <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div>${social(b)}</div>
       ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>${pager(feed.length)}
   <section class="card bk-me"><div class="ch"><h3>${mark(user.uid)}${esc(me)}${crown(L.crown)} ${title ? `<span class="bk-ttl">${esc(title)}</span>` : ''}<span class="bk-pins">${pinIcons(user.uid, yb, year)}</span></h3><span class="badge">${year}년 ${mine.length}권</span></div>
     <div class="bk-lv ${L.crown ? 'on' : ''}"><b>Lv.${L.lv}</b><span>${L.name}</span><small>${L.crown ? '👑 왕관 달성!' : `왕관까지 ${CROWN - L.lv}권${R ? ` · 🎁 ${rewardTxt(R)}` : ''}`}</small></div><div class="bk-prog bk-xp"><i style="width:${Math.min(L.lv / CROWN, 1) * 100}%"></i></div>
@@ -239,27 +247,13 @@ function shelfView() {
     <div class="bk-grid">${GROUPS.map(g => groupTile(g, e, st, me, yb)).join('')}${cu.map(c => `<button class="bk-b uq" data-cu="${esc(c.id)}">${diamond('uq', esc(c.icon))}<b>${esc(c.name)}</b><em class="uq">유일</em></button>`).join('')}</div>
     <div class="bk-acts">${STEPS.some(s => s.title && e[s.id]) ? '<button class="tv-link" data-act="title">칭호 고르기</button>' : ''}${isParent() ? '<button class="tv-link" data-act="custom">🎖 깜짝 배지 주기</button>' : ''}</div>
   </section>
-  ${isNow ? `<div class="bk-quests">
-    <div class="card bk-q ${chDone ? 'ok' : ''}"><small>🎯 ${cm}월 도전</small><b>${esc(ch[0])}</b><span>${chDone ? '성공!' + (MR && !isParent() ? ((D.payouts[mKey] || {}).paid ? ' 보상 받음' : ' 보상 지급 대기') : '') : `${new Date(now.getFullYear(), cm, 0).getDate() - now.getDate()}일 남음`}</span>${MR ? `<em class="bk-mr">🎁 ${rewardTxt(MR)}</em>` : ''}${isParent() ? `<button class="tv-link" data-setrw="mission">미션 보상 ${MR ? '바꾸기' : '걸기'}</button>` : ''}</div>
-    <div class="card bk-q"><small>⚔ ${cm}월 가족 대결</small><b>부모 ${p} : ${k} 아이</b><span>${p === k ? '동점' : (p > k ? '부모' : '아이') + ' 우세'}</span></div>
-    ${sg ? `<div class="card bk-q lim"><small>⏳ 기간 한정 · ${esc(sg.season)}</small><b>${esc(sg.names[0])}</b><span>${e[sg.id + '0'] ? '획득!' : `${sv} / ${sg.goals[0]}권`}</span></div>` : ''}
-  </div>` : ''}
-  ${due.length ? `<div class="card bk-due"><h3>🎁 지급할 보상</h3>${due.map(d => `<div class="item"><span class="nm">${esc(SHORT[d.name] || d.name)} · ${esc(d.s.name)}</span><span class="st"><button class="tv-pill" data-pay="${esc(d.key)}">지급 완료</button></span><span class="meta">${rewardTxt(d.r)}</span></div>`).join('')}</div>` : ''}
-  <div class="card bk-add"><h3>책 기록하기</h3>
-    <input class="input" id="bkTitle" maxlength="80" placeholder="책 제목">
-    ${coverPick('bkCover', cover)}
-    <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${i <= stars ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
-    <div class="bk-genres">${GENRES.map(x => `<button data-genre="${x}" class="${x === genre ? 'on' : ''}">${x}</button>`).join('')}</div>
-    <input class="input" id="bkNote" maxlength="200" placeholder="한 줄 후기 (선택)">
-    <details class="bk-more"><summary>더보기 (작가 · 시리즈 · 추천 · 날짜)</summary>
-      <input class="input" id="bkAuthor" maxlength="40" placeholder="작가 (같은 작가 3권 → 작가 팬 배지)">
-      <input class="input" id="bkSeries" maxlength="40" placeholder="시리즈 이름 (예: 해리 포터)">
-      <label class="tv-check"><input type="checkbox" id="bkEnd"><span><b>시리즈 마지막 권</b><small>끝까지 읽으면 '시리즈 완주' 배지</small></span></label>
-      <label class="tv-check"><input type="checkbox" id="bkRec"><span><b>가족에게 추천</b><small>가족이 읽고 별 4개 이상 주면 '책 추천인' 배지</small></span></label>
-      <div class="bk-row"><label class="tv-sub" for="bkDate">읽은 날</label><input class="input bk-date" id="bkDate" type="date" value="${today()}"></div>
-    </details>
-    <button class="btn" data-act="save">저장</button>
-  </div>
+  ${isNow ? missionCard(cm, mine, yb) : ''}
+  ${isNow && sg ? `<div class="bk-quests"><div class="card bk-q lim"><small>⏳ 기간 한정 · ${esc(sg.season)}</small><b>${esc(sg.names[0])}</b><span>${e[sg.id + '0'] ? '획득!' : `${sv} / ${sg.goals[0]}권`}</span></div></div>` : ''}
+  ${due.sort((a, b) => !!reqOf(b.key.split('__')[0], b.key) - !!reqOf(a.key.split('__')[0], a.key)), ''}${due.length ? `<div class="card bk-due"><h3>🎁 지급할 보상 <span class="bk-cnt">${due.length}</span></h3>${due.map(d => { const uid = d.key.split('__')[0], rq = ((D.users[uid] || {}).req || {})[d.key];
+      return `<div class="bk-dr"><div class="bk-dt"><span class="bk-who w-${FAMILY.indexOf(d.name)}">${esc(SHORT[d.name] || d.name)}</span> ${esc(d.s.name)} · <b>${rewardTxt(d.r)}</b>${rq ? '<em class="bk-rq">받기 요청</em>' : ''}</div>
+        <div class="bk-pm" data-pmk="${esc(d.key)}">${PAYM.map((m, i) => `<button data-pm="${m}" class="${i ? '' : 'on'}">${m}</button>`).join('')}<button class="bk-pay" data-pay="${esc(d.key)}">지급 완료</button></div></div>`; }).join('')}</div>` : ''}
+  ${payLog()}
+  <button class="bk-fab" data-act="add">＋ 책 기록</button>
   
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
@@ -269,18 +263,155 @@ function ladderCell(r, i, me, full) {
   const open = full || i <= me.i + 1, cls = i === me.i ? 'cur' : i === me.i + 1 ? 'nx' : i > me.i ? 'up' : 'done';
   return `<div class="${cls}">${rankSvg(i, r[2], true).replace('class="rk', open ? 'class="rk' : 'class="rk sil')}<b>${open ? r[3] : '???'}</b><small>${r[0]}권~</small>${full ? `<em>${r[4]}</em>` : i === me.i + 1 ? '<em>다음 목표!</em>' : i === me.i ? '<em>지금 나</em>' : ''}</div>`;
 }
-function ladderCard(uid) {
-  const me = rankOf(uid), left = me.next ? me.next[0] - me.n : 0;
-  return `<div class="card bk-ladcard" data-act="ranks"><div class="ch"><h3>🔖 책갈피 계급표</h3><span class="badge">평생 ${me.n}권</span></div>
-    <div class="tv-sub">${me.next ? `${left}권 더 읽으면 <b>${me.next[3]}</b>! 초기화되지 않아요` : '최고 계급 달성!'}</div>
-    <div class="bk-strip">${RANKS.map((r, i) => ladderCell(r, i, me)).join('')}</div><div class="tv-sub bk-c">눌러서 자세히 보기</div></div>`;
+// ---------- 책갈피 계급표: 밤하늘 카드 + 모험 지도 + 책갈피의 탑, 평생 50·100권 큰 보상 ----------
+const LIFE = [[50, 'life50'], [100, 'life100']];
+const TW = Array.from({ length: 26 }, (_, i) => `<i class="bn-tw" style="left:${(i * 37) % 100}%;top:${(i * 53) % 100}%;animation-delay:-${(i * .37).toFixed(2)}s"></i>`).join('');
+const AURA = ['#ffffff', '#ffd23f', '#36c6f0', '#2f8bff', '#ff3b5c', '#8a4dff', '#ffd23f', '#ffcf40', '#ff7ad9'];
+const lifeTxt = (id, kid) => { const r = rw(id); return r ? rewardTxt(r) : kid ? '부모님이 준비 중' : '아직 안 적었어요'; };
+function ladItems(me) {   // 계급 + 큰 보상을 권수 순서로
+  const it = RANKS.map((r, i) => ({ k: 'r', i, n: r[0] }));
+  LIFE.forEach(([n, id]) => it.push({ k: 'g', id, n }));
+  return it.sort((a, b) => a.n - b.n || (a.k === 'r' ? -1 : 1)).map(x => ({ ...x, st: x.k === 'g' ? (me.n >= x.n ? 's-done' : 's-gift') : x.i === me.i ? 's-cur' : x.i < me.i ? 's-done' : x.i === me.i + 1 ? 's-nx' : 's-lock' }));
 }
+function ladderCard(uid) {
+  const me = rankOf(uid), nx = me.next, prev = RANKS[me.i][0], pct = nx ? Math.min((me.n - prev) / (nx[0] - prev), 1) * 100 : 100;
+  const gl = LIFE.find(l => me.n < l[0]);
+  const node = x => x.k === 'g'
+    ? `<div class="bn-nd is-g ${x.st}"><div class="gl">🎁</div><b>큰 보상</b><small>${x.n}권</small></div>`
+    : `<div class="bn-nd ${x.st}" style="--a:${AURA[x.i]}"><div class="gl">${rankSvg(x.i, RANKS[x.i][2], true)}${x.st === 's-lock' ? '<i>🔒</i>' : ''}</div><b>${x.i <= me.i + 1 ? RANKS[x.i][3] : '???'}</b><small>${RANKS[x.i][0]}권</small>${x.st === 's-cur' ? '<em>지금 나</em>' : x.st === 's-nx' ? '<em class="n">NEXT</em>' : ''}</div>`;
+  return `<div class="bk-night bk-ladcard" data-act="ranks">${TW}
+    <div class="bn-hd"><h3>🔖 책갈피 계급표</h3><span>평생 ${me.n}권</span></div>
+    <div class="bn-hero"><div class="bn-ped">${rankSvg(me.i, me.cls, true)}</div><div class="bn-ht"><small>RANK ${me.i + 1} / ${RANKS.length}</small><b>${RANKS[me.i][3]}</b><p>${RANKS[me.i][4]}<br>초기화되지 않아요</p></div></div>
+    ${nx ? `<div class="bn-bar"><i style="width:${pct}%"></i></div><div class="bn-bt"><span><b>${nx[0] - me.n}권</b>&nbsp;더 읽으면</span><span>${rankSvg(me.i + 1, nx[2])}<b>${nx[3]}</b></span></div>` : '<div class="bn-bt"><b>최고 계급 달성!</b></div>'}
+    ${gl ? `<div class="bn-gift"${isParent() ? ` data-lifew="${gl[1]}"` : ''}>🎁 <b>평생 ${gl[0]}권 큰 보상</b> · ${lifeTxt(gl[1], !isParent())}${isParent() ? ' <u>적기 ✎</u>' : ''}<span>${gl[0] - me.n}권 남음</span></div>` : ''}
+    <div class="bn-map">${ladItems(me).map(node).join('')}</div>
+    <div class="bn-tap">눌러서 책갈피의 탑 보기 ›</div></div>`;
+}
+function towerSheet() {
+  const me = rankOf(user.uid), kid = !isParent();
+  const row = x => {
+    if (x.k === 'g') { const paid = (D.payouts[`${user.uid}__life__${x.id}`] || {}).paid;
+      return `<div class="bt-r is-g ${x.st}"><span class="bt-g">🎁</span><div><b>평생 ${x.n}권 큰 보상</b><small>${lifeTxt(x.id, kid)}</small></div>${isParent() ? `<button class="tv-link" data-setrw="${x.id}">보상 ${rw(x.id) ? '바꾸기' : '걸기'}</button>` : `<em>${me.n >= x.n ? (paid ? '받음' : '달성! 지급 대기') : `${x.n - me.n}권 남음`}</em>`}</div>`; }
+    const r = RANKS[x.i], open = x.i <= me.i + 1;
+    return `<div class="bt-r ${x.st}" style="--a:${AURA[x.i]}">${rankSvg(x.i, r[2], true)}<div><b>${open ? r[3] : '???'}</b><small>${r[0]}권~${open ? ' · ' + r[4] : ''}</small></div><em>${x.st === 's-cur' ? '지금 나' : x.st === 's-nx' ? '다음 목표' : x.st === 's-done' ? '✓' : '🔒'}</em></div>`;
+  };
+  const sh = sheet(`<div class="bk-night bn-sheet">${TW}<div class="bn-hd"><h3>🏰 책갈피의 탑</h3><span>평생 ${me.n}권</span></div>
+    <p class="bn-p">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. ???는 바로 앞 단계에 가야 공개돼요. 평생 50권·100권에는 큰 보상이 있어요.</p>
+    <div class="bn-tower">${ladItems(me).reverse().map(row).join('')}</div></div>`);
+  sh.querySelectorAll('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
+}
+
+// ---------- 축하 화면(안1): 배지·책갈피 승급·왕관·큰 보상을 화면 가운데 크게, 여러 개면 차례로 ----------
+const CF = ['#ffd23f', '#ff6b4a', '#7b5cff', '#3fa8ff', '#ff5a7a', '#ffd23f', '#ff8a3d', '#b48cff'];
+function celebrate(list, retro) {
+  if (!list.length) return;
+  let i = 0; const tt = document.getElementById('bkToast'); if (tt) tt.classList.remove('on'); const ov = document.createElement('div'); ov.className = 'bk-cel'; document.body.appendChild(ov);
+  const show = () => {
+    const c = list[i];
+    ov.innerHTML = `<div class="bc-rays${c.big ? ' big' : ''}"></div>${CF.concat(c.big ? CF : []).map((x, k) => `<i class="bc-cf" style="left:${(k * 13 + 5) % 96}%;background:${x};animation-delay:-${(k * .41).toFixed(2)}s"></i>`).join('')}
+      <div class="bc-ic">${c.icon}</div>${c.evo ? `<div class="bc-evo">${c.evo}</div>` : ''}
+      <div class="bc-t1">🎉 축하합니다!</div><div class="bc-t2">${c.title}</div><div class="bc-t3">${c.sub}</div>
+      ${c.chips && c.chips.length ? `<div class="bc-ch">${c.chips.join('')}</div>` : ''}
+      <div class="bc-btn">${c.act ? `<button class="bc-b1" data-cact>${c.act[0]}</button>` : ''}${c.pin ? '<button class="bc-b1" data-cpin>📌 대표 배지로 걸기</button>' : ''}<button class="bc-b2" data-cok>${i < list.length - 1 ? `다음 (${i + 1}/${list.length})` : '확인'}</button>${i < list.length - 1 ? '<button class="bc-sk" data-csk>모두 건너뛰기</button>' : ''}</div>${retro ? '<div class="bc-retro">그동안 모은 배지를 하나씩 축하해요</div>' : ''}`;
+    const next = () => { i++; if (i < list.length) show(); else ov.remove(); };
+    ov.querySelector('[data-cok]').onclick = next;
+    const ca = ov.querySelector('[data-cact]'); if (ca) ca.onclick = () => c.act[1]().then(() => { toast('보상 받기를 요청했어요'); next(); }).catch(fail);
+    const sk = ov.querySelector('[data-csk]'); if (sk) sk.onclick = () => ov.remove();
+    const pb = ov.querySelector('[data-cpin]'); if (pb) pb.onclick = () => { const cur = pinsOf(user.uid); api.merge('users/' + user.uid, { pins: [...cur.filter(x => x !== c.pin), c.pin].slice(-3) }).then(() => { toast('대표 배지로 걸었습니다'); next(); }).catch(fail); };
+  };
+  show();
+}
+// ---------- 이달의 미션 카드 · 보상 요청/지급/받음 ----------
+const PAYM = ['카톡 선물', '계좌이체', '현금', '실물'];
+const WHO = ['아빠', '엄마', '아빠·엄마'];
+const reqOf = (uid, key) => ((D.users[uid] || {}).req || {})[key];
+const gotOf = (uid, key) => ((D.users[uid] || {}).got || {})[key];
+const reqReward = key => { const u = D.users[user.uid] || {}; return api.merge('users/' + user.uid, { req: { ...(u.req || {}), [key]: new Date().toISOString() } }); };
+const gotReward = key => { const u = D.users[user.uid] || {}; return api.merge('users/' + user.uid, { got: { ...(u.got || {}), [key]: new Date().toISOString() } }); };
+function rewardBtn(key, done, r) {   // 아이 화면: 요청 → 지급 대기 → 받았어요 확인 → 받음
+  if (!done || !r || isParent()) return '';
+  const paid = (D.payouts[key] || {}).paid;
+  if (gotOf(user.uid, key)) return '<div class="bk-msst">🎁 받음 ✓</div>';
+  if (paid) return `<button class="btn" data-msgot="${esc(key)}">🎁 받았어요 확인</button>`;
+  if (reqOf(user.uid, key)) return '<div class="bk-msst">요청했어요 · 부모님 지급 대기</div>';
+  return `<button class="btn" data-msreq="${esc(key)}">🎁 보상 받기 요청</button>`;
+}
+function missionCard(cm, mine, yb) {
+  const y = +year, ms = msOf(year, cm), ch = chOf(year, cm), r = mrw(year, cm), now = new Date(), left = new Date(y, cm, 0).getDate() - now.getDate();
+  const myKey = `${user.uid}__${year}__m${p2(cm)}`, myDone = missionDone(mine, yb, cm);
+  const kids = people().filter(p => KIDS.includes(p.name)).map(p => { const pm = yb.filter(b => b.uid === p.uid), ok = missionDone(pm, yb, cm), hit = ok && pm.filter(b => mm(b) === cm).find(b => chOf(year, cm)[1]([b], pm, yb));
+    return `<div class="bk-mk"><span class="bk-who w-${FAMILY.indexOf(p.name)}">${esc(SHORT[p.name] || p.name)}</span>${ok ? `<b class="ok">✓ 달성!</b><small>${hit ? `${md(hit.date)} '${esc(hit.title)}'` : ''}</small>` : `<b>도전 중</b><small>${pm.some(b => mm(b) === cm) ? '아직 조건 미달' : '이번 달 기록 없음'}</small>`}</div>`; }).join('');
+  const ny = cm === 12 ? y + 1 : y, nm = cm === 12 ? 1 : cm + 1, nextSet = msOf(ny, nm);
+  return `<div class="card bk-ms ${myDone ? 'ok' : ''}">
+    <div class="bk-mtop">🎯 ${cm}월 미션 <span>${myDone ? '달성!' : `${left}일 남음`}</span></div>
+    <h3>${esc(ch[0])}</h3>${ms && ms.msg ? `<p>"${esc(ms.msg)}"</p>` : ''}
+    <div class="bk-mrw"><span>🎁</span><div>${r ? `<b>${rewardTxt(r)}</b><small>${ms && ms.who ? `${esc(ms.who)}가 걸었어요` : '부모님이 걸었어요'}</small>` : `<b class="none">아직 보상이 없어요</b><small>${isParent() ? '미션 정하기에서 보상을 적어 주세요' : '부모님이 정하면 여기 보여요'}</small>`}</div></div>
+    ${kids ? `<div class="bk-mks">${kids}</div>` : ''}
+    ${rewardBtn(myKey, myDone, r)}
+    ${isParent() ? `<div class="bk-mact"><button class="tv-link" data-msset="${y}-${cm}">${ms ? '이번 달 미션 바꾸기' : '이번 달 미션·보상 정하기'}</button>${now.getDate() >= 25 && isNow2(y) ? `<button class="tv-link ${nextSet ? '' : 'hot'}" data-msset="${ny}-${nm}">${nextSet ? `${nm}월 미션 바꾸기` : `📅 ${nm}월 미션을 정해 주세요`}</button>` : ''}</div>` : ''}
+  </div>`;
+}
+const isNow2 = y => y === new Date().getFullYear();
+function missionSheet(y, mo) {
+  const ms = msOf(y, mo) || {}; let ci = ms.ci >= 0 ? ms.ci : mo - 1, who = ms.who || '아빠·엄마';
+  const sh = sheet(`<h3>${mo}월 미션 정하기</h3><p class="note">앱이 기록을 보고 자동으로 달성을 판정합니다.</p>
+    <select class="input" id="msCi">${CHALLENGES.map((c, i) => `<option value="${i}" ${i === ci ? 'selected' : ''}>${esc(c[0])}</option>`).join('')}</select>
+    <div class="tv-sub" style="margin-top:10px">보상 (직접 적기)</div>
+    <div class="bk-row"><input class="input" id="msIt" maxlength="40" placeholder="예: 문화상품권, 원하는 책 한 권" value="${esc(ms.item || '')}"><input class="input num" id="msAm" inputmode="numeric" placeholder="금액(선택)" value="${ms.amount || ''}" style="flex:0 0 34%"></div>
+    <div class="tv-sub" style="margin-top:10px">누가 걸어요?</div>
+    <div class="bk-genres">${WHO.map(w => `<button data-who="${w}" class="${w === who ? 'on' : ''}">${w}</button>`).join('')}</div>
+    <input class="input" id="msMsg" maxlength="40" placeholder="한마디 (선택)" value="${esc(ms.msg || '')}">
+    <button class="btn" id="msGo" style="margin-top:12px">미션 걸기</button>`);
+  sh.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { who = b.dataset.who; sh.querySelectorAll('[data-who]').forEach(x => x.classList.toggle('on', x === b)); });
+  sh.querySelector('#msGo').onclick = () => { const it = sh.querySelector('#msIt').value.trim();
+    api.set(`rewards/mission-${y}-${p2(mo)}`, { ci: +sh.querySelector('#msCi').value, item: it, amount: +(sh.querySelector('#msAm').value.replace(/[^\d]/g, '') || 0), who, msg: sh.querySelector('#msMsg').value.trim(), by: fam.name })
+      .then(() => { close(); toast(`${mo}월 미션을 걸었습니다`); }).catch(fail); };
+}
+const labelOf = id => { const s = stepById(id); if (s) return s.name + ' 배지'; const m = /^m(\d\d)$/.exec(id); if (m) return `${+m[1]}월 미션`; const l = LIFE.find(x => x[1] === id); return l ? `평생 ${l[0]}권 큰 보상` : id; };
+function payLog() {
+  const rows = Object.entries(D.payouts).filter(([k, v]) => v.paid && String(v.at || '').startsWith(year)).map(([k, v]) => { const [uid, , id] = k.split('__'); return { k, v, uid, id, name: (D.users[uid] || {}).name || '' }; })
+    .filter(x => isParent() || x.uid === user.uid).sort((a, b) => String(b.v.at).localeCompare(String(a.v.at)));
+  if (!rows.length) return '';
+  const sum = {}; rows.forEach(x => { sum[x.name] = (sum[x.name] || 0) + (x.v.amount || (rw(x.id) || {}).amount || 0); });
+  return `<div class="card bk-log"><h3>📒 보상 내역 (${year})</h3>${rows.slice(0, 20).map(x => { const it = x.v.item ? rewardTxt(x.v) : rewardTxt(rw(x.id)); return `<div class="bk-lr"><span class="d">${md(String(x.v.at).slice(0, 10))}</span><span class="bk-who w-${FAMILY.indexOf(x.name)}">${esc(SHORT[x.name] || x.name)}</span><span class="t">${esc(x.v.label || labelOf(x.id))}${it ? ' · ' + it : ''}${x.v.method ? `<small>${esc(x.v.method)}</small>` : ''}</span><em>${gotOf(x.uid, x.k) ? '받음 ✓' : '지급함'}</em></div>`; }).join('')}
+    <div class="bk-lsum">올해 합계 · ${Object.entries(sum).filter(([, n]) => n).map(([n, a]) => `${esc(SHORT[n] || n)} ${won(a)}원`).join(' · ') || '금액 없는 보상만'}</div></div>`;
+}
+
+// 아직 축하 안 한 것(배지·책갈피 계급·큰 보상)을 모아 축하. 기능 넣기 전에 딴 것도 소급해서 한 번씩 보여 줌.
+// 본 것은 users/<uid>.cel 에 기록 → 다른 기기에서도 다시 안 뜸
+let celBusy = false;
+function celItems() {
+  const cy = String(new Date().getFullYear()), yb = yearBooks(cy), e = earnedOf(user.uid, yb, cy), rk = rankOf(user.uid), st = famStats(yb, cy), out = [];
+  if (rk.i > 0) out.push({ key: `rank:${rk.i}`, also: Array.from({ length: rk.i }, (_, k) => `rank:${k + 1}`), c: { big: true, icon: `<span class="bc-rk">${rankSvg(rk.i, rk.cls, true)}</span>`, evo: `${rankSvg(rk.i - 1, RANKS[rk.i - 1][2])} ${RANKS[rk.i - 1][3]} › ${rankSvg(rk.i, rk.cls)} ${rk.title}`, title: `책갈피 승급! ${rk.title}`, sub: `평생 ${rk.n}권 · ${RANKS[rk.i][4]}` } });
+  LIFE.filter(([need]) => rk.n >= need).forEach(([need, id]) => { const r = rw(id); out.push({ key: 'life:' + id, c: { big: true, icon: '<span class="bc-em">🎁</span>', title: `평생 ${need}권 큰 보상!`, sub: r ? `${rewardTxt(r)}을(를) 받아요` : '부모님께 큰 보상을 받아요', chips: [chip(`평생 ${need}권 달성`, 'rw')] } }); });
+  const cmo = new Date().getMonth() + 1, mkey = `${user.uid}__${cy}__m${p2(cmo)}`, mr = mrw(cy, cmo), mset = msOf(cy, cmo);
+  if (missionDone(yb.filter(b => b.uid === user.uid), yb, cmo)) out.push({ key: `mission:${cy}-${p2(cmo)}:${CHALLENGES.indexOf(chOf(cy, cmo))}`, c: { big: true, icon: '<span class="bc-em">🎯</span>', title: `${cmo}월 미션 달성!!`, sub: esc(chOf(cy, cmo)[0]), chips: mr ? [chip(`🎁 ${rewardTxt(mr)}${mset && mset.who ? ` · ${esc(mset.who)}가 준비` : ''}`, 'rw')] : [], act: mr && !isParent() && !reqOf(user.uid, mkey) ? ['🎁 보상 받기 요청', () => reqReward(mkey)] : null } });
+  Object.keys(e).map(stepById).filter(Boolean).sort((a, b) => 'bsgr'.indexOf(b.t) - 'bsgr'.indexOf(a.t)).forEach(s => { const r = rw(s.id), pv = s.i ? STEPS.find(x => x.g === s.g && x.i === s.i - 1) : null;
+    out.push({ key: `${cy}:${s.id}`, c: { big: 'gr'.includes(s.t), pin: s.id, icon: diamond(TIER[s.t][1] + ' bc-dm', s.g.icon), evo: pv ? `${diamond(TIER[pv.t][1] + ' bc-sm', '')} ${esc(pv.name)} › ${diamond(TIER[s.t][1] + ' bc-sm', '')} ${esc(s.name)}` : '',
+      title: `'${esc(s.name)}' 배지 획득`, sub: `${TIER[s.t][0]} · ${esc(s.g.cond(s.goal))}${s.title ? `<br>칭호 '${esc(s.title)}'가 열렸어요` : ''}`,
+      chips: [st.holders[s.id] === 1 ? chip('👑 가족 중 처음!') : '', r ? chip('🎁 ' + rewardTxt(r), 'rw') : ''].filter(Boolean) } }); });
+  return out;
+}
+function checkCelebrate() {
+  if (celBusy || !user || !host || !D.ready || view !== 'shelf' || document.querySelector('.bk-cel')) return false;
+  const u = D.users[user.uid]; if (!u || !u.name) return false;
+  const done = new Set(u.cel || []), todo = celItems().filter(x => !done.has(x.key));
+  if (!todo.length) return false;
+  celBusy = true;
+  const keys = [...new Set([...done, ...todo.flatMap(x => [x.key, ...(x.also || [])])])];
+  api.merge('users/' + user.uid, { cel: keys }).catch(() => { }).finally(() => { celBusy = false; });
+  celebrate(todo.map(x => x.c), !u.cel && todo.length > 1);
+  return true;
+}
+const chip = (t, cls) => `<span class="${cls || ''}">${t}</span>`;
+
 function dueRewards(yb) {
   const out = [];
   people().filter(p => KIDS.includes(p.name)).forEach(p => { const e = earnedOf(p.uid, yb, year);
     STEPS.forEach(s => { const r = rw(s.id), key = `${p.uid}__${year}__${s.id}`; if (e[s.id] && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s, r, key }); });
+    const life = rankOf(p.uid).n; LIFE.forEach(([need, id]) => { const r = rw(id), key = `${p.uid}__life__${id}`; if (life >= need && r && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s: { name: `평생 ${need}권 큰 보상` }, r, key }); });
     const mine = yb.filter(b => b.uid === p.uid);
-    for (let mo = 1; mo <= 12; mo++) { const id = 'm' + String(mo).padStart(2, '0'), r = rw(id), key = `${p.uid}__${year}__${id}`; if (r && missionDone(mine, yb, mo) && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s: { name: `${mo}월 미션` }, r, key }); } });
+    for (let mo = 1; mo <= 12; mo++) { const id = 'm' + String(mo).padStart(2, '0'), r = mrw(year, mo), key = `${p.uid}__${year}__${id}`; if (r && missionDone(mine, yb, mo) && !(D.payouts[key] || {}).paid) out.push({ name: p.name, s: { name: `${mo}월 미션` }, r, key }); } });
   return out;
 }
 function personSummary(p, yb, yr) {
@@ -336,11 +467,12 @@ function groupSheet(gid) {
   bindPin(sh);
 }
 function rewardSheet(id) {
-  const s = stepById(id) || { name: '이달의 미션 (매달 공통)', t: '' }, r = D.rewards[id] || (id === 'mission' ? null : rw(id));
+  const s = stepById(id) || (LIFE.find(l => l[1] === id) ? { name: `평생 ${LIFE.find(l => l[1] === id)[0]}권 큰 보상`, t: '' } : { name: '이달의 미션 (매달 공통)', t: '' }), r = D.rewards[id] || (id === 'mission' ? null : rw(id));
   const sh = sheet(`<h3>보상 걸기 · ${esc(s.name)}${s.t ? ` (${TIER[s.t][0]})` : ''}</h3><p class="note">아이들 화면에 목표로 보입니다. 아이가 따면 책장 위 '지급할 보상'에 뜹니다.</p>
-    <div class="bk-row"><select class="input" id="bkRi">${['문화상품권', '보상', '치킨', '원하는 책', '용돈', '기타'].map(x => `<option ${r && r.item === x ? 'selected' : ''}>${x}</option>`).join('')}</select><input class="input num" id="bkRa" inputmode="numeric" placeholder="금액(원)" value="${r && r.amount ? r.amount : ''}"></div>
+    <input class="input" id="bkRi" maxlength="40" list="bkRiL" placeholder="보상 내용을 적어 주세요 (예: 원하는 책 3권, 놀이공원)" value="${r ? esc(r.item) : ''}"><datalist id="bkRiL">${['문화상품권', '용돈', '치킨', '원하는 책', '갖고 싶은 것 하나', '가족 외식 메뉴 고르기'].map(x => `<option value="${x}">`).join('')}</datalist>
+    <div class="bk-row"><input class="input num" id="bkRa" inputmode="numeric" placeholder="금액(원, 선택)" value="${r && r.amount ? r.amount : ''}"></div>
     <div class="bk-row"><button class="btn" data-rw="save">저장</button>${D.rewards[id] ? '<button class="btn ghost" data-rw="del">보상 없애기</button>' : ''}</div>`);
-  sh.querySelector('[data-rw=save]').onclick = () => { const a = +(sh.querySelector('#bkRa').value.replace(/[^\d]/g, '') || 0); api.set('rewards/' + id, { item: sh.querySelector('#bkRi').value, amount: a, by: fam.name }).then(() => { close(); toast('보상을 걸었습니다'); }).catch(fail); };
+  sh.querySelector('[data-rw=save]').onclick = () => { const a = +(sh.querySelector('#bkRa').value.replace(/[^\d]/g, '') || 0); if (!sh.querySelector('#bkRi').value.trim()) return toast('보상 내용을 적어 주세요'); (true ? api.set('rewards/' + id, { item: sh.querySelector('#bkRi').value.trim(), amount: a, by: fam.name }) : Promise.reject({ msg: 1 })).then(() => { close(); toast('보상을 걸었습니다'); }).catch(fail); };
   const dl = sh.querySelector('[data-rw=del]'); if (dl) dl.onclick = () => api.del('rewards/' + id).then(close).catch(fail);
 }
 function customSheet(cid) {
@@ -374,6 +506,44 @@ function titleSheet() {
   const sh = sheet(`<h3>칭호 고르기</h3><p class="note">배지로 해금한 칭호를 이름 옆에 달 수 있어요.</p>
     <div class="bk-titles">${['', ...ts].map(t => `<button class="tv-pill ${t === cur ? '' : 'on'}" data-t="${esc(t)}">${t ? esc(t) : '칭호 없음'}</button>`).join('')}</div>`);
   sh.querySelectorAll('[data-t]').forEach(b => b.onclick = () => api.merge('users/' + user.uid, { title: b.dataset.t }).then(close).catch(fail));
+}
+
+// ---------- 반응·한마디 (배민 리뷰처럼) ----------
+// reacts/<책ID>__<uid> {book, uid, name, e, at}  사람당 책마다 반응 1개(다른 걸 누르면 바뀜, 같은 걸 누르면 취소)
+// replies/<자동ID> {book, uid, name, text(60자), at}  후기 밑 한마디, 내 것만 지우기
+const EMO = [['❤️', '좋아요'], ['👍', '공감'], ['😂', '웃겨'], ['🤔', '생각해볼래'], ['📖', '나도 읽을래']];
+let openRx = null, openRp = null;
+const nm = n => esc(SHORT[n] || n);
+const dd = iso => { const d = new Date(iso); return `${d.getMonth() + 1}.${d.getDate()}`; };
+const rxOf = id => Object.values(D.reacts).filter(r => r.book === id);
+const rpOf = id => Object.entries(D.replies).map(([rid, r]) => ({ rid, ...r })).filter(r => r.book === id).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+function social(b) {
+  const rs = rxOf(b.id), mineE = (rs.find(r => r.uid === user.uid) || {}).e;
+  const cnt = EMO.map(([e]) => [e, rs.filter(r => r.e === e)]).filter(([, a]) => a.length);
+  const chips = cnt.map(([e, a]) => `<button class="bk-rx ${e === mineE ? 'on' : ''}" data-rx="${esc(b.id)}" data-e="${e}">${e} ${a.length}</button>`).join('');
+  const who = cnt.length ? `<div class="bk-rxw">${cnt.map(([e, a]) => `${e} ${a.map(r => nm(r.name)).join('·')}`).join(' · ')}</div>` : '';
+  const pick = openRx === b.id ? `<div class="bk-rxp">${EMO.map(([e, n]) => `<button data-rx="${esc(b.id)}" data-e="${e}" class="${e === mineE ? 'on' : ''}">${e}<small>${n}</small></button>`).join('')}</div>` : '';
+  const rps = rpOf(b.id).map(r => `<div class="bk-rp"><span class="bk-who w-${FAMILY.indexOf(r.name)}">${nm(r.name)}</span> ${esc(r.text)} <small>${dd(r.at)}</small>${r.uid === user.uid ? ` <button class="tv-link" data-rpdel="${esc(r.rid)}">지우기</button>` : ''}</div>`).join('');
+  const inp = openRp === b.id ? `<div class="bk-rpi"><input class="input" id="rpIn" maxlength="60" placeholder="한마디 남기기 (60자)"><button class="btn" data-rpgo="${esc(b.id)}">등록</button></div>` : '';
+  return `<div class="bk-rxs">${chips}<button class="bk-rx add" data-rxo="${esc(b.id)}" aria-label="반응 달기">＋ 반응</button><button class="bk-rx add" data-rpo="${esc(b.id)}">💬 한마디</button></div>${who}${pick}${rps}${inp}`;
+}
+// 내 후기에 달린 새 반응·한마디 (이 기기에서 마지막으로 확인한 뒤)
+const seenKey = () => 'bkSeen_' + user.uid;
+function newSocial() {
+  let seen = ''; try { seen = localStorage.getItem(seenKey()) || ''; } catch (e) { }
+  const my = new Set(Object.entries(D.books).filter(([, b]) => b.uid === user.uid).map(([id]) => id));
+  const fresh = [...Object.values(D.reacts), ...Object.values(D.replies)].filter(r => my.has(r.book) && r.uid !== user.uid && String(r.at) > seen);
+  if (!seen) { try { localStorage.setItem(seenKey(), new Date().toISOString()); } catch (e) { } return ''; }
+  return fresh.length ? `<button class="card bk-new" data-act="seen">💬 내 후기에 새 반응 ${fresh.length}개 <span>${[...new Set(fresh.map(r => nm(r.name)))].join('·')} · 확인</span></button>` : '';
+}
+function seedSocial(uid, names) {
+  const ids = Object.entries(api.mem.books || {}).filter(([, b]) => b.uid === 'demo').map(([id]) => id).slice(-2);
+  const t = new Date().toISOString();
+  ids.forEach((id, i) => {
+    api.set(`reacts/${id}__${uid(names[1])}`, { book: id, uid: uid(names[1]), name: names[1], e: '❤️', at: t });
+    if (i === 0) { api.set(`reacts/${id}__${uid(names[2])}`, { book: id, uid: uid(names[2]), name: names[2], e: '📖', at: t }); api.add('replies', { book: id, uid: uid(names[1]), name: names[1], text: '이거 나도 읽어볼게', at: t }); }
+  });
+  try { localStorage.setItem('bkSeen_demo', '2000'); } catch (e) { }
 }
 
 // ---------- 책표지 사진: 폰 사진을 가로 120px로 줄여(약 5~15KB) 책 기록 안에 같이 저장. 사진 저장소는 쓰지 않음 ----------
@@ -421,42 +591,91 @@ function editSheet(id) {
   q('#edDel').onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + id).then(() => { cache.clear(); close(); }).catch(fail); };
 }
 
-// ---------- 동작 ----------
-function bind() {
-  const $ = s => host.querySelector(s), $$ = s => host.querySelectorAll(s);
-  $$('[data-bv]').forEach(b => b.onclick = () => { view = b.dataset.bv; draw(); scrollTo(0, 0); });
-  $$('[data-yr]').forEach(b => b.onclick = () => { year = b.dataset.yr; fpage = 0; draw(true); });
+// ---------- 책 기록하기: 떠 있는 '＋ 책 기록' 버튼 → 아래에서 올라오는 입력 창 ----------
+function addSheet() {
+  stars = 0; genre = ''; cover = '';
+  const sh = sheet(`  <h3>📖 책 기록하기</h3>
+    <input class="input" id="bkTitle" maxlength="80" placeholder="책 제목" autocomplete="off"><div class="bk-ac" id="bkAc"></div>
+    ${coverPick('bkCover', cover)}
+    <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${i <= stars ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
+    <div class="bk-genres">${GENRES.map(x => `<button data-genre="${x}" class="${x === genre ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <input class="input" id="bkNote" maxlength="200" placeholder="한 줄 후기 (선택)">
+    <details class="bk-more"><summary>더보기 (작가 · 시리즈 · 추천 · 날짜)</summary>
+      <input class="input" id="bkAuthor" maxlength="40" placeholder="작가 (같은 작가 3권 → 작가 팬 배지)">
+      <input class="input" id="bkSeries" maxlength="40" placeholder="시리즈 이름 (예: 해리 포터)">
+      <label class="tv-check"><input type="checkbox" id="bkEnd"><span><b>시리즈 마지막 권</b><small>끝까지 읽으면 '시리즈 완주' 배지</small></span></label>
+      <label class="tv-check"><input type="checkbox" id="bkRec"><span><b>가족에게 추천</b><small>가족이 읽고 별 4개 이상 주면 '책 추천인' 배지</small></span></label>
+      <div class="bk-row"><label class="tv-sub" for="bkDate">읽은 날</label><input class="input bk-date" id="bkDate" type="date" value="${today()}"></div>
+    </details>
+    <button class="btn" data-act="save">저장</button>
+`), $ = q => sh.querySelector(q), $$ = q => sh.querySelectorAll(q);
   $$('[data-star]').forEach(b => b.onclick = () => { stars = +b.dataset.star; $$('[data-star]').forEach(x => x.classList.toggle('on', +x.dataset.star <= stars)); });
   $$('[data-genre]').forEach(b => b.onclick = () => { genre = genre === b.dataset.genre ? '' : b.dataset.genre; $$('[data-genre]').forEach(x => x.classList.toggle('on', x.dataset.genre === genre)); });
-  $$('[data-g]').forEach(b => b.onclick = () => groupSheet(b.dataset.g));
-  $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
-  $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
-  $$('[data-edit]').forEach(b => b.onclick = () => editSheet(b.dataset.edit));
-  $$('[data-fp]').forEach(b => b.onclick = () => { fpage = +b.dataset.fp; draw(true); const sc = host.querySelector('.bk-feedsec'); if (sc) sc.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
-  $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
-  $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
-  const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
-  const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
-  bindCover(host, 'bkCover', d => { cover = d; });
+  bindCover(sh, 'bkCover', d => { cover = d; });
+  // 제목 자동 채우기: 가족이 이미 기록한 책
+  const ti = $('#bkTitle'), ac = $('#bkAc');
+  ti.oninput = () => { const q = norm(ti.value); if (!q) { ac.innerHTML = ''; return; }
+    const seen = new Map(); Object.values(D.books).sort((a, b) => String(b.at).localeCompare(String(a.at))).forEach(b => { const k = norm(b.title); if (k.includes(q) && !seen.has(k)) seen.set(k, b); });
+    const list = [...seen.values()].slice(0, 4);
+    ac.innerHTML = list.map((b, i) => `<button data-ac="${i}"><b>${esc(b.title)}</b><small>${[esc(b.author), esc(b.genre), `${esc(SHORT[b.name] || b.name)}이(가) 읽음`].filter(Boolean).join(' · ')}</small></button>`).join('');
+    ac.querySelectorAll('[data-ac]').forEach(x => x.onclick = () => { const b = list[+x.dataset.ac]; ti.value = b.title; $('#bkAuthor').value = b.author || ''; if (b.series) $('#bkSeries').value = b.series;
+      genre = b.genre || ''; $$('[data-genre]').forEach(y => y.classList.toggle('on', y.dataset.genre === genre));
+      if (okCover(b.cover) && !cover) { cover = b.cover; const sp = sh.querySelector('[data-cvp="bkCover"]'); sp.classList.remove('ph'); sp.innerHTML = `<img src="${b.cover}" alt="">`; sp.nextElementSibling.querySelector('small').textContent = '가족이 올린 표지 · 누르면 바꾸기'; }
+      ac.innerHTML = ''; }); };
   const sv = $('[data-act=save]');
   if (sv) sv.onclick = async () => {
     const title = $('#bkTitle').value.trim(), date = $('#bkDate').value || today();
     if (!title) return toast('책 제목을 적어 주세요');
     if (!stars) return toast('별점을 눌러 주세요');
-    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y), y), rk0 = rankOf(user.uid).i;
+    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y), y), rk0 = rankOf(user.uid).i, n0 = rankOf(user.uid).n;
     sv.disabled = true;
     try {
       await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString(), ...(cover ? { cover } : {}) });
       stars = 0; genre = ''; cover = ''; fpage = 0; year = y; cache.clear();
       const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
       const rk = rankOf(user.uid);
-      if (rk.i > rk0) toast(`<span class="bk-pop">${rankSvg(rk.i, rk.cls, true)}</span><b>책갈피 승급! ${rk.name}</b><small>평생 ${rk.n}권</small>`, true);
-      else if (lv.lv === CROWN) { const R = rw('crown0'); toast(`<span class="bk-pop bk-crown">👑</span><b>Lv.15 왕관 달성!</b><small>${R ? '🎁 ' + rewardTxt(R) : '올해의 왕관'}</small>`, true); }
-      else if (fresh.length) { const s = fresh.sort((a, b) => 'bsgr'.indexOf(b.t) - 'bsgr'.indexOf(a.t))[0], r = rw(s.id), h = famStats(yb, y).holders[s.id]; toast(`<span class="bk-pop">${s.g.icon}</span><b>${s.i ? '배지 진화!' : '새 배지!'} ${esc(s.name)}</b><small>${TIER[s.t][0]}${h === 1 ? ' · 가족 중 처음!' : ''}${fresh.length > 1 ? ` 외 ${fresh.length - 1}개` : ''}${r ? ` · 🎁 ${rewardTxt(r)}` : ''}</small>`, true); }
-      else toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
-      draw();
+      close(); draw();
+      if (!document.querySelector('.bk-cel') && !checkCelebrate()) toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
     } catch (e) { fail(e); sv.disabled = false; }
   };
+  setTimeout(() => ti.focus(), 250);
+}
+
+// ---------- 동작 ----------
+function bind() {
+  const $ = s => host.querySelector(s), $$ = s => host.querySelectorAll(s);
+  $$('[data-bv]').forEach(b => b.onclick = () => { view = b.dataset.bv; draw(); scrollTo(0, 0); });
+  $$('[data-yr]').forEach(b => b.onclick = () => { year = b.dataset.yr; fpage = 0; draw(true); });
+  $$('[data-g]').forEach(b => b.onclick = () => groupSheet(b.dataset.g));
+  $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
+  $$('[data-pm]').forEach(b => b.onclick = () => b.parentNode.querySelectorAll('[data-pm]').forEach(x => x.classList.toggle('on', x === b)));
+  $$('[data-pay]').forEach(b => b.onclick = () => { const key = b.dataset.pay, d = dueRewards(yearBooks(year)).find(x => x.key === key), pm = host.querySelector(`[data-pmk="${key}"] .on`);
+    api.set('payouts/' + key, { paid: true, at: new Date().toISOString(), by: fam.name, method: pm ? pm.dataset.pm : '', label: d ? d.s.name : '', item: d ? d.r.item : '', amount: d ? d.r.amount || 0 : 0 }).then(() => toast('지급 완료로 표시했습니다')).catch(fail); });
+  $$('[data-msreq]').forEach(b => b.onclick = () => reqReward(b.dataset.msreq).then(() => toast('보상 받기를 요청했어요')).catch(fail));
+  $$('[data-msgot]').forEach(b => b.onclick = () => gotReward(b.dataset.msgot).then(() => toast('받았어요! 보상 내역에 남겼어요')).catch(fail));
+  $$('[data-msset]').forEach(b => b.onclick = () => missionSheet(...b.dataset.msset.split('-').map(Number)));
+  $$('[data-edit]').forEach(b => b.onclick = () => editSheet(b.dataset.edit));
+  $$('[data-fp]').forEach(b => b.onclick = () => { fpage = +b.dataset.fp; draw(true); const sc = host.querySelector('.bk-feedsec'); if (sc) sc.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+  $$('[data-rxo]').forEach(b => b.onclick = () => { openRx = openRx === b.dataset.rxo ? null : b.dataset.rxo; draw(true); });
+  $$('[data-rpo]').forEach(b => b.onclick = () => { openRp = openRp === b.dataset.rpo ? null : b.dataset.rpo; draw(true); const i = $('#rpIn'); if (i) i.focus(); });
+  $$('[data-rx]').forEach(b => b.onclick = () => {
+    const id = b.dataset.rx, e = b.dataset.e, key = `reacts/${id}__${user.uid}`, cur = D.reacts[`${id}__${user.uid}`];
+    openRx = null;
+    (cur && cur.e === e ? api.del(key) : api.set(key, { book: id, uid: user.uid, name: fam.name, e, at: new Date().toISOString() })).then(() => draw(true)).catch(fail);
+  });
+  $$('[data-rpgo]').forEach(b => b.onclick = () => {
+    const text = $('#rpIn').value.trim(); if (!text) return toast('한마디를 적어 주세요');
+    api.add('replies', { book: b.dataset.rpgo, uid: user.uid, name: fam.name, text, at: new Date().toISOString() }).then(() => { openRp = null; draw(true); }).catch(fail);
+  });
+  $$('[data-rpdel]').forEach(b => b.onclick = () => { if (confirm('이 한마디를 지울까요?')) api.del('replies/' + b.dataset.rpdel).catch(fail); });
+  const sn = $('[data-act=seen]'); if (sn) sn.onclick = () => { try { localStorage.setItem(seenKey(), new Date().toISOString()); } catch (e) { } draw(true); };
+  $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
+  $$('[data-act=ranks]').forEach(rkb => rkb.onclick = towerSheet);
+  $$('[data-lifew]').forEach(b => b.onclick = ev => { ev.stopPropagation(); rewardSheet(b.dataset.lifew); });
+  { const m = $('.bn-map .cur'); if (m) m.parentNode.scrollLeft = m.offsetLeft - 90; }
+  const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
+  const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
+  const ad = $('[data-act=add]'); if (ad) ad.onclick = addSheet;
 }
 
 let started = false;
