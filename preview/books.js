@@ -185,6 +185,7 @@ function draw(keep) {
   else host.innerHTML = `<div class="seg bk-tabs"><button data-bv="shelf" aria-pressed="${view === 'shelf'}">책장</button><button data-bv="year" aria-pressed="${view === 'year'}">한 해 돌아보기</button></div>` + (view === 'year' ? yearView() : shelfView());
   bind();
   if (keep) scrollTo(0, y);
+  if (user && D.ready) setTimeout(checkCelebrate, 300);
 }
 const rewardTxt = r => r ? `${esc(r.item)}${r.amount ? ' ' + won(r.amount) + '원' : ''}` : '';
 const diamond = (cls, inner, big) => `<i class="dm ${cls}${big ? ' big' : ''}"><span>${inner}</span></i>`;
@@ -302,7 +303,7 @@ function towerSheet() {
 
 // ---------- 축하 화면(안1): 배지·책갈피 승급·왕관·큰 보상을 화면 가운데 크게, 여러 개면 차례로 ----------
 const CF = ['#ffd23f', '#ff6b4a', '#7b5cff', '#3fa8ff', '#ff5a7a', '#ffd23f', '#ff8a3d', '#b48cff'];
-function celebrate(list) {
+function celebrate(list, retro) {
   if (!list.length) return;
   let i = 0; const tt = document.getElementById('bkToast'); if (tt) tt.classList.remove('on'); const ov = document.createElement('div'); ov.className = 'bk-cel'; document.body.appendChild(ov);
   const show = () => {
@@ -311,12 +312,37 @@ function celebrate(list) {
       <div class="bc-ic">${c.icon}</div>${c.evo ? `<div class="bc-evo">${c.evo}</div>` : ''}
       <div class="bc-t1">🎉 축하합니다!</div><div class="bc-t2">${c.title}</div><div class="bc-t3">${c.sub}</div>
       ${c.chips && c.chips.length ? `<div class="bc-ch">${c.chips.join('')}</div>` : ''}
-      <div class="bc-btn">${c.pin ? '<button class="bc-b1" data-cpin>📌 대표 배지로 걸기</button>' : ''}<button class="bc-b2" data-cok>${i < list.length - 1 ? `다음 (${i + 1}/${list.length})` : '확인'}</button></div>`;
+      <div class="bc-btn">${c.pin ? '<button class="bc-b1" data-cpin>📌 대표 배지로 걸기</button>' : ''}<button class="bc-b2" data-cok>${i < list.length - 1 ? `다음 (${i + 1}/${list.length})` : '확인'}</button>${i < list.length - 1 ? '<button class="bc-sk" data-csk>모두 건너뛰기</button>' : ''}</div>${retro ? '<div class="bc-retro">그동안 모은 배지를 하나씩 축하해요</div>' : ''}`;
     const next = () => { i++; if (i < list.length) show(); else ov.remove(); };
     ov.querySelector('[data-cok]').onclick = next;
+    const sk = ov.querySelector('[data-csk]'); if (sk) sk.onclick = () => ov.remove();
     const pb = ov.querySelector('[data-cpin]'); if (pb) pb.onclick = () => { const cur = pinsOf(user.uid); api.merge('users/' + user.uid, { pins: [...cur.filter(x => x !== c.pin), c.pin].slice(-3) }).then(() => { toast('대표 배지로 걸었습니다'); next(); }).catch(fail); };
   };
   show();
+}
+// 아직 축하 안 한 것(배지·책갈피 계급·큰 보상)을 모아 축하. 기능 넣기 전에 딴 것도 소급해서 한 번씩 보여 줌.
+// 본 것은 users/<uid>.cel 에 기록 → 다른 기기에서도 다시 안 뜸
+let celBusy = false;
+function celItems() {
+  const cy = String(new Date().getFullYear()), yb = yearBooks(cy), e = earnedOf(user.uid, yb, cy), rk = rankOf(user.uid), st = famStats(yb, cy), out = [];
+  if (rk.i > 0) out.push({ key: `rank:${rk.i}`, also: Array.from({ length: rk.i }, (_, k) => `rank:${k + 1}`), c: { big: true, icon: `<span class="bc-rk">${rankSvg(rk.i, rk.cls, true)}</span>`, evo: `${rankSvg(rk.i - 1, RANKS[rk.i - 1][2])} ${RANKS[rk.i - 1][3]} › ${rankSvg(rk.i, rk.cls)} ${rk.title}`, title: `책갈피 승급! ${rk.title}`, sub: `평생 ${rk.n}권 · ${RANKS[rk.i][4]}` } });
+  LIFE.filter(([need]) => rk.n >= need).forEach(([need, id]) => { const r = rw(id); out.push({ key: 'life:' + id, c: { big: true, icon: '<span class="bc-em">🎁</span>', title: `평생 ${need}권 큰 보상!`, sub: r ? `${rewardTxt(r)}을(를) 받아요` : '부모님께 큰 보상을 받아요', chips: [chip(`평생 ${need}권 달성`, 'rw')] } }); });
+  Object.keys(e).map(stepById).filter(Boolean).sort((a, b) => 'bsgr'.indexOf(b.t) - 'bsgr'.indexOf(a.t)).forEach(s => { const r = rw(s.id), pv = s.i ? STEPS.find(x => x.g === s.g && x.i === s.i - 1) : null;
+    out.push({ key: `${cy}:${s.id}`, c: { big: 'gr'.includes(s.t), pin: s.id, icon: diamond(TIER[s.t][1] + ' bc-dm', s.g.icon), evo: pv ? `${diamond(TIER[pv.t][1] + ' bc-sm', '')} ${esc(pv.name)} › ${diamond(TIER[s.t][1] + ' bc-sm', '')} ${esc(s.name)}` : '',
+      title: `'${esc(s.name)}' 배지 획득`, sub: `${TIER[s.t][0]} · ${esc(s.g.cond(s.goal))}${s.title ? `<br>칭호 '${esc(s.title)}'가 열렸어요` : ''}`,
+      chips: [st.holders[s.id] === 1 ? chip('👑 가족 중 처음!') : '', r ? chip('🎁 ' + rewardTxt(r), 'rw') : ''].filter(Boolean) } }); });
+  return out;
+}
+function checkCelebrate() {
+  if (celBusy || !user || !host || !D.ready || view !== 'shelf' || document.querySelector('.bk-cel')) return false;
+  const u = D.users[user.uid]; if (!u || !u.name) return false;
+  const done = new Set(u.cel || []), todo = celItems().filter(x => !done.has(x.key));
+  if (!todo.length) return false;
+  celBusy = true;
+  const keys = [...new Set([...done, ...todo.flatMap(x => [x.key, ...(x.also || [])])])];
+  api.merge('users/' + user.uid, { cel: keys }).catch(() => { }).finally(() => { celBusy = false; });
+  celebrate(todo.map(x => x.c), !u.cel && todo.length > 1);
+  return true;
 }
 const chip = (t, cls) => `<span class="${cls || ''}">${t}</span>`;
 
@@ -547,17 +573,8 @@ function bind() {
       stars = 0; genre = ''; cover = ''; year = y; cache.clear();
       const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
       const rk = rankOf(user.uid);
-      const cel = [], st = famStats(yb, y);
-      if (rk.i > rk0) cel.push({ big: true, icon: `<span class="bc-rk">${rankSvg(rk.i, rk.cls, true)}</span>`, evo: `${rankSvg(rk0, RANKS[rk0][2])} ${RANKS[rk0][3]} › ${rankSvg(rk.i, rk.cls)} ${rk.title}`, title: `책갈피 승급! ${rk.title}`, sub: `평생 ${rk.n}권 · ${RANKS[rk.i][4]}` });
-      LIFE.filter(([need]) => n0 < need && rk.n >= need).forEach(([need, id]) => { const r = rw(id); cel.push({ big: true, icon: '<span class="bc-em">🎁</span>', title: `평생 ${need}권 큰 보상!`, sub: r ? `${rewardTxt(r)}을(를) 받아요` : '부모님께 큰 보상을 받아요', chips: [chip(`평생 ${need}권 달성`, 'rw')] }); });
-      if (lv.lv === CROWN) { const R = rw('crown0'); cel.push({ big: true, icon: '<span class="bc-em">👑</span>', title: 'Lv.15 왕관 달성!', sub: '올해의 왕관을 썼어요', chips: R ? [chip('🎁 ' + rewardTxt(R), 'rw')] : [] }); }
-      fresh.sort((a, b) => 'bsgr'.indexOf(b.t) - 'bsgr'.indexOf(a.t)).forEach(s => { const r = rw(s.id), pv = s.i ? STEPS.find(x => x.g === s.g && x.i === s.i - 1) : null;
-        cel.push({ big: 'gr'.includes(s.t), pin: s.id, icon: diamond(TIER[s.t][1] + ' bc-dm', s.g.icon), evo: pv ? `${diamond(TIER[pv.t][1] + ' bc-sm', '')} ${esc(pv.name)} › ${diamond(TIER[s.t][1] + ' bc-sm', '')} ${esc(s.name)}` : '',
-          title: `'${esc(s.name)}' 배지 획득`, sub: `${TIER[s.t][0]} · ${esc(s.g.cond(s.goal))}${s.title ? `<br>칭호 '${esc(s.title)}'가 열렸어요` : ''}`,
-          chips: [st.holders[s.id] === 1 ? chip('👑 가족 중 처음!') : '', r ? chip('🎁 ' + rewardTxt(r), 'rw') : ''].filter(Boolean) }); });
-      if (cel.length) celebrate(cel);
-      else toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
       draw();
+      if (!document.querySelector('.bk-cel') && !checkCelebrate()) toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
     } catch (e) { fail(e); sv.disabled = false; }
   };
 }

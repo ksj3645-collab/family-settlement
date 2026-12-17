@@ -292,3 +292,5 @@ button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;col
 .bc-b1{background:#ff6b4a;color:#fff}.bc-b2{background:rgba(255,255,255,.14);color:#eef2f8}
 .bc-ic{margin-bottom:14px}
 .bt-r.s-lock svg,.bn-nd.s-lock svg{filter:brightness(0) invert(.3)!important;animation:none!important}.bk-cel{background:rgba(14,20,38,.9)}
+.bc-sk{background:none!important;color:#9fb0d0!important;font-size:12.5px!important;padding:6px!important;font-weight:600!important;text-decoration:underline}
+.bc-retro{position:absolute;top:calc(64px + env(safe-area-inset-top));left:0;right:0;text-align:center;font-size:12.5px;font-weight:800;color:#ffd96a}
