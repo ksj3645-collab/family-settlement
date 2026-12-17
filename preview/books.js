@@ -139,7 +139,7 @@ const DEF_REWARD = { crown0: { item: '보상', amount: 100000 } };
 const rw = id => D.rewards[id] || (/^m\d\d$/.test(id) ? D.rewards.mission : DEF_REWARD[id]);
 
 // ---------- 상태 ----------
-const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, ready: false, err: '' };
+const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, reacts: {}, replies: {}, ready: false, err: '' };
 let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', listeners = [];
 const yearBooks = y => Object.entries(D.books).map(([id, b]) => ({ id, ...b })).filter(b => String(b.date).startsWith(y));
 const people = () => Object.entries(D.users).map(([uid, v]) => ({ uid, ...v })).filter(p => FAMILY.includes(p.name)).sort((a, b) => FAMILY.indexOf(a.name) - FAMILY.indexOf(b.name));
@@ -157,6 +157,7 @@ async function init() {
       const put = k => rows => { D[k] = Object.fromEntries(rows); D.ready = true; cache.clear(); draw(true); };
       const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
       listeners.push(...['books', 'rewards', 'payouts', 'users', 'custom'].map(k => api.watch(k, put(k), err)));
+      listeners.push(...['reacts', 'replies'].map(k => api.watch(k, put(k), () => { })));   // 규칙 게시 전엔 조용히 빈 값
       if (api.demo && !Object.keys(api.mem.users || {}).length) seedDemo();
     }
     draw(true);
@@ -170,6 +171,7 @@ function seedDemo() {
   [[2, 14], [3, 9], [0, 6], [1, 4]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) { const m = 1 + Math.floor(i * (lastM - 1) / Math.max(n - 1, 1)), t = T[(i + ui * 3) % T.length]; api.add('books', { uid: uid(names[ui]), name: names[ui], title: t[0], genre: t[1], author: t[2], stars: 3 + (i % 3), note: i % 2 ? '생각보다 훨씬 재미있었다' : '', rec: i === 1, date: `${y}-${String(m).padStart(2, '0')}-${String(3 + i).padStart(2, '0')}`, at: new Date(y, m - 1, 3 + i, ui === 2 && i === 2 ? 5 : 21).toISOString() }); } });
   // 지난해 기록 (명예의 전당 예시)
   [[2, 16], [3, 7], [0, 5], [1, 8]].forEach(([ui, n]) => { for (let i = 0; i < n; i++) api.add('books', { uid: uid(names[ui]), name: names[ui], title: T[i % T.length][0], genre: T[i % T.length][1], stars: 4, note: '', date: `${y - 1}-${String(1 + i % 12).padStart(2, '0')}-10`, at: new Date(y - 1, i % 12, 10, 20).toISOString() }); });
+  seedSocial(uid, names);
   api.set('rewards/count1', { item: '문화상품권', amount: 10000 }); api.set('rewards/count2', { item: '치킨', amount: 0 }); api.set('rewards/mission', { item: '문화상품권', amount: 5000 });
   api.add('custom', { to: uid('김대건'), toName: '김대건', name: '시험기간에도 읽은 자', icon: '🛡', note: '중간고사 주간에도 책을 놓지 않았다!', date: `${y}-${String(Math.max(1, lastM - 1)).padStart(2, '0')}-15`, by: '김성진' });
 }
@@ -247,9 +249,9 @@ function shelfView() {
     </details>
     <button class="btn" data-act="save">저장</button>
   </div>
-  <div class="sec">가족 책장</div>
+  ${newSocial()}<div class="sec">가족 책장</div>
   <div class="card">${feed.map(b => `<div class="bk-it"><div><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
-      <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
+      <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div>${social(b)}</div>
       ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
@@ -366,6 +368,44 @@ function titleSheet() {
   sh.querySelectorAll('[data-t]').forEach(b => b.onclick = () => api.merge('users/' + user.uid, { title: b.dataset.t }).then(close).catch(fail));
 }
 
+// ---------- 반응·한마디 (배민 리뷰처럼) ----------
+// reacts/<책ID>__<uid> {book, uid, name, e, at}  사람당 책마다 반응 1개(다른 걸 누르면 바뀜, 같은 걸 누르면 취소)
+// replies/<자동ID> {book, uid, name, text(60자), at}  후기 밑 한마디, 내 것만 지우기
+const EMO = [['❤️', '좋아요'], ['👍', '공감'], ['😂', '웃겨'], ['🤔', '생각해볼래'], ['📖', '나도 읽을래']];
+let openRx = null, openRp = null;
+const nm = n => esc(SHORT[n] || n);
+const dd = iso => { const d = new Date(iso); return `${d.getMonth() + 1}.${d.getDate()}`; };
+const rxOf = id => Object.values(D.reacts).filter(r => r.book === id);
+const rpOf = id => Object.entries(D.replies).map(([rid, r]) => ({ rid, ...r })).filter(r => r.book === id).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+function social(b) {
+  const rs = rxOf(b.id), mineE = (rs.find(r => r.uid === user.uid) || {}).e;
+  const cnt = EMO.map(([e]) => [e, rs.filter(r => r.e === e)]).filter(([, a]) => a.length);
+  const chips = cnt.map(([e, a]) => `<button class="bk-rx ${e === mineE ? 'on' : ''}" data-rx="${esc(b.id)}" data-e="${e}">${e} ${a.length}</button>`).join('');
+  const who = cnt.length ? `<div class="bk-rxw">${cnt.map(([e, a]) => `${e} ${a.map(r => nm(r.name)).join('·')}`).join(' · ')}</div>` : '';
+  const pick = openRx === b.id ? `<div class="bk-rxp">${EMO.map(([e, n]) => `<button data-rx="${esc(b.id)}" data-e="${e}" class="${e === mineE ? 'on' : ''}">${e}<small>${n}</small></button>`).join('')}</div>` : '';
+  const rps = rpOf(b.id).map(r => `<div class="bk-rp"><span class="bk-who w-${FAMILY.indexOf(r.name)}">${nm(r.name)}</span> ${esc(r.text)} <small>${dd(r.at)}</small>${r.uid === user.uid ? ` <button class="tv-link" data-rpdel="${esc(r.rid)}">지우기</button>` : ''}</div>`).join('');
+  const inp = openRp === b.id ? `<div class="bk-rpi"><input class="input" id="rpIn" maxlength="60" placeholder="한마디 남기기 (60자)"><button class="btn" data-rpgo="${esc(b.id)}">등록</button></div>` : '';
+  return `<div class="bk-rxs">${chips}<button class="bk-rx add" data-rxo="${esc(b.id)}" aria-label="반응 달기">＋ 반응</button><button class="bk-rx add" data-rpo="${esc(b.id)}">💬 한마디</button></div>${who}${pick}${rps}${inp}`;
+}
+// 내 후기에 달린 새 반응·한마디 (이 기기에서 마지막으로 확인한 뒤)
+const seenKey = () => 'bkSeen_' + user.uid;
+function newSocial() {
+  let seen = ''; try { seen = localStorage.getItem(seenKey()) || ''; } catch (e) { }
+  const my = new Set(Object.entries(D.books).filter(([, b]) => b.uid === user.uid).map(([id]) => id));
+  const fresh = [...Object.values(D.reacts), ...Object.values(D.replies)].filter(r => my.has(r.book) && r.uid !== user.uid && String(r.at) > seen);
+  if (!seen) { try { localStorage.setItem(seenKey(), new Date().toISOString()); } catch (e) { } return ''; }
+  return fresh.length ? `<button class="card bk-new" data-act="seen">💬 내 후기에 새 반응 ${fresh.length}개 <span>${[...new Set(fresh.map(r => nm(r.name)))].join('·')} · 확인</span></button>` : '';
+}
+function seedSocial(uid, names) {
+  const ids = Object.entries(api.mem.books || {}).filter(([, b]) => b.uid === 'demo').map(([id]) => id).slice(-2);
+  const t = new Date().toISOString();
+  ids.forEach((id, i) => {
+    api.set(`reacts/${id}__${uid(names[1])}`, { book: id, uid: uid(names[1]), name: names[1], e: '❤️', at: t });
+    if (i === 0) { api.set(`reacts/${id}__${uid(names[2])}`, { book: id, uid: uid(names[2]), name: names[2], e: '📖', at: t }); api.add('replies', { book: id, uid: uid(names[1]), name: names[1], text: '이거 나도 읽어볼게', at: t }); }
+  });
+  try { localStorage.setItem('bkSeen_demo', '2000'); } catch (e) { }
+}
+
 // 내 기록 수정: 제목·별점·장르·후기·작가·시리즈·추천·날짜. 지우기도 여기서.
 function editSheet(id) {
   const b = D.books[id]; if (!b || b.uid !== user.uid) return;
@@ -403,6 +443,19 @@ function bind() {
   $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
   $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
   $$('[data-edit]').forEach(b => b.onclick = () => editSheet(b.dataset.edit));
+  $$('[data-rxo]').forEach(b => b.onclick = () => { openRx = openRx === b.dataset.rxo ? null : b.dataset.rxo; draw(true); });
+  $$('[data-rpo]').forEach(b => b.onclick = () => { openRp = openRp === b.dataset.rpo ? null : b.dataset.rpo; draw(true); const i = $('#rpIn'); if (i) i.focus(); });
+  $$('[data-rx]').forEach(b => b.onclick = () => {
+    const id = b.dataset.rx, e = b.dataset.e, key = `reacts/${id}__${user.uid}`, cur = D.reacts[`${id}__${user.uid}`];
+    openRx = null;
+    (cur && cur.e === e ? api.del(key) : api.set(key, { book: id, uid: user.uid, name: fam.name, e, at: new Date().toISOString() })).then(() => draw(true)).catch(fail);
+  });
+  $$('[data-rpgo]').forEach(b => b.onclick = () => {
+    const text = $('#rpIn').value.trim(); if (!text) return toast('한마디를 적어 주세요');
+    api.add('replies', { book: b.dataset.rpgo, uid: user.uid, name: fam.name, text, at: new Date().toISOString() }).then(() => { openRp = null; draw(true); }).catch(fail);
+  });
+  $$('[data-rpdel]').forEach(b => b.onclick = () => { if (confirm('이 한마디를 지울까요?')) api.del('replies/' + b.dataset.rpdel).catch(fail); });
+  const sn = $('[data-act=seen]'); if (sn) sn.onclick = () => { try { localStorage.setItem(seenKey(), new Date().toISOString()); } catch (e) { } draw(true); };
   $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
   $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;

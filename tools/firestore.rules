@@ -35,6 +35,9 @@ service cloud.firestore {
     match /photos/{id} { allow read: if family(); allow create: if parent() || (kid() && request.resource.data.by == request.auth.uid); allow delete: if parent() || resource.data.by == request.auth.uid; }
     match /reviews/{id} { allow read: if family(); allow write: if parent() || (kid() && id.matches('.*__' + request.auth.uid)); }
     match /books/{id} { allow read: if family(); allow create: if family() && mine(); allow update, delete: if family() && wasMine(); }
+    // 독서 반응(책마다 사람당 1개, 문서ID = 책ID__uid)·한마디(60자): 가족 모두 읽기, 내 것만 쓰기·지우기
+    match /reacts/{id} { allow read: if family(); allow create, update: if family() && mine() && id == request.resource.data.book + '__' + request.auth.uid; allow delete: if family() && wasMine(); }
+    match /replies/{id} { allow read: if family(); allow create: if family() && mine() && request.resource.data.text is string && request.resource.data.text.size() <= 60; allow delete: if family() && wasMine(); }
     // 이름·칭호: 자기 문서만
     match /users/{uid} { allow read: if family(); allow write: if family() && request.auth.uid == uid; }
   }
