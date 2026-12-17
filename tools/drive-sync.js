@@ -1,5 +1,7 @@
-// 대리운전 웹 입력(drive.js) ↔ 정산 엑셀 DATA·지급기록 연동 (PC 전용, drive-sync.ps1 이 부름) – 2026-12-16
-//   node drive-sync.js mirror            : 엑셀 DATA·지급기록 값을 Firestore 에 올림(반영된 칸만 맞춤, 웹에서 '반영 대기'인 칸은 건드리지 않음)
+// 대리운전 웹 입력(drive.js) ↔ 정산 엑셀 연동 (PC 전용, drive-sync.ps1 이 부름) – 2026-12-16, 2026-12-17 새 정산 파일로 변경
+//   새 파일: 일일 수입 = 숨김 '대리운전입력'(날짜·포인트·현금·계좌·용품·기타지출·실적/예상), 송금 = '대리운전' 탭 입력표의 그 달 성진·아라 지급(월 합계)
+//   송금은 웹 기록(drivepay)이 원본이고, 그 달 기록을 더한 식(=30000+20000)을 엑셀 칸에 적습니다. 엑셀 → 웹으로는 일일 수입만 올립니다.
+//   node drive-sync.js mirror            : 엑셀 대리운전입력 값을 Firestore 에 올림(웹에 없는 날만)
 //   node drive-sync.js plan <plan.json>  : 웹에서 입력·삭제해 '반영 대기'인 것을 엑셀에 적을 할 일로 저장
 //   node drive-sync.js commit <done.json>: 엑셀에 적은 결과를 Firestore 에 '반영'으로 기록(그사이 웹에서 또 고친 건 그대로 대기)
 //   node drive-sync.js --dry <xlsx>      : 엑셀에서 읽은 값만 출력(확인용)
@@ -12,13 +14,13 @@ const crypto = require('crypto');
 
 const TOOLS = __dirname;
 const AUTO = path.join(TOOLS, '..', '..', 'auto-sync');
-const FROM = '2026-10-01';            // 새 배분방식 적용월부터 올림
+const FROM = '2026-12-01';            // 새 정산 파일 시작월(그 전 기록은 엑셀에 적지 않음)
 const AHEAD_DAYS = 62;                // 오늘부터 두 달 뒤까지(예상 입력)
-const NUMS = ['point', 'cash', 'account', 'charge', 'toll', 'supplies', 'other'];
-const COL = { point: 3, cash: 4, account: 5, charge: 6, toll: 7, supplies: 8, other: 9, kind: 17 }; // DATA 0-based 열(D~J, R)
+const NUMS = ['point', 'cash', 'account', 'supplies', 'other'];
+const COL = { point: 1, cash: 2, account: 3, supplies: 4, other: 5, kind: 6 }; // 대리운전입력 0-based 열(B~G)
 
 function loadXLSX() {
-  for (const p of [path.join(AUTO, 'lib', 'xlsx.full.min.js'), 'xlsx']) { try { return require(p); } catch (e) { } }
+  for (const p of [path.join(AUTO, 'lib', 'xlsx.full.min.js'), path.join(TOOLS, '..', 'vendor', 'xlsx.full.min.js'), 'xlsx']) { try { return require(p); } catch (e) { } }
   throw new Error('xlsx 라이브러리를 찾을 수 없습니다 (auto-sync\\lib).');
 }
 const serialToYMD = n => new Date(Math.round((n - 25569) * 86400000)).toISOString().slice(0, 10);
@@ -27,27 +29,20 @@ const localYMD = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(
 
 // ---------- 엑셀 읽기 ----------
 function readExcel(XLSX, wb) {
-  const ds = wb.Sheets['DATA'];
-  if (!ds) throw new Error("'DATA' 시트가 없습니다.");
+  const ds = wb.Sheets['대리운전입력'];
+  if (!ds) throw new Error("'대리운전입력' 시트가 없습니다. 새 정산 파일인지 확인하세요.");
   const until = localYMD(new Date(Date.now() + AHEAD_DAYS * 86400000));
   const cell = (ws, r, c) => { const x = ws[XLSX.utils.encode_cell({ r, c })]; return x ? x.v : null; };
   const n = v => typeof v === 'number' && isFinite(v) ? Math.round(v) : (v === null || v === undefined || v === '' ? null : (isFinite(Number(v)) ? Math.round(Number(v)) : null));
   const days = {};
-  for (let r = 1; r < 1999; r++) {
+  for (let r = 1; r < 3000; r++) {
     const a = cell(ds, r, 0); if (typeof a !== 'number') continue;
     const d = serialToYMD(a); if (d < FROM || d > until) continue;
     const o = { date: d, kind: String(cell(ds, r, COL.kind) || '').trim() || null };
     NUMS.forEach(k => { o[k] = n(cell(ds, r, COL[k])); });
     days[d] = o;
   }
-  const ps = wb.Sheets['지급기록'];
-  const pays = {};
-  if (ps) for (let r = 5; r < 1005; r++) {
-    const a = cell(ps, r, 0), b = cell(ps, r, 1);
-    if (typeof a !== 'number' || typeof b !== 'number') continue;
-    pays[r + 1] = { paid: serialToYMD(a), month: serialToYMD(b), ar: n(cell(ps, r, 2)) || 0, sj: n(cell(ps, r, 3)) || 0, memo: String(cell(ps, r, 4) || '').trim(), row: r + 1 };
-  }
-  return { days, pays };
+  return { days };
 }
 async function readWorkbook(XLSX, file) {
   const tmp = path.join(os.tmpdir(), 'drive-sync-' + process.pid + '.xlsx');
@@ -102,56 +97,45 @@ function store(sa, tok) {
 
 // ---------- 비교 ----------
 const nz = v => v == null ? 0 : v;
-const sameDay = (a, b) => ['point', 'cash', 'account', 'supplies', 'other'].every(k => nz(a[k]) === nz(b[k])) && ['charge', 'toll'].every(k => (a[k] ?? null) === (b[k] ?? null)) && (a.kind || null) === (b.kind || null);
 const emptyDay = o => NUMS.every(k => !o[k]);
-const samePay = (a, b) => a.paid === b.paid && (a.month || '').slice(0, 7) === (b.month || '').slice(0, 7) && nz(a.ar) === nz(b.ar) && nz(a.sj) === nz(b.sj) && (a.memo || '') === (b.memo || '');
 
 async function mirror(db, xl) {
   const now = new Date().toISOString();
-  const fsDays = await db.list('drive'), fsPays = await db.list('drivepay');
+  const fsDays = await db.list('drive');
   let n = 0;
   for (const [d, o] of Object.entries(xl.days)) {
-    const id = 'd-' + d, cur = fsDays[id];
-    if (cur) continue;                                     // 웹이 원본(2026-12-16 결정): 웹에 있는 날은 엑셀 값으로 덮지 않음
-    if (!cur && emptyDay(o)) continue;                     // 빈 날은 만들지 않음
+    const id = 'd-' + d;
+    if (fsDays[id]) continue;                              // 웹이 원본(2026-12-16 결정): 웹에 있는 날은 엑셀 값으로 덮지 않음
+    if (emptyDay(o)) continue;                             // 빈 날은 만들지 않음
     await db.put('drive/' + id, Object.assign({}, o, { st: '반영', by: 'excel', at: now })); n++;
-  }
-  const byRow = {};
-  Object.entries(fsPays).forEach(([id, p]) => { if (p.row) byRow[p.row] = [id, p]; });
-  // 엑셀에 적은 뒤 웹 기록만 실패한 송금(대기·행 없음)은 같은 내용의 엑셀 행과 짝지어 '반영'으로 바꿈 → 다음 차례에 또 적는 중복 방지
-  const orphans = Object.entries(fsPays).filter(([, p]) => p.st === '대기' && !p.row);
-  for (const [row, p] of Object.entries(xl.pays)) {
-    if (!byRow[row]) {
-      const k = orphans.findIndex(([, q]) => samePay(q, p));
-      if (k >= 0) { const [id, q] = orphans.splice(k, 1)[0]; await db.put('drivepay/' + id, Object.assign({}, q, { st: '반영', row: Number(row), syncedAt: now })); byRow[row] = [id, Object.assign({}, q, { st: '반영' })]; n++; continue; }
-    }
-    const hit = byRow[row];
-    if (hit && hit[1].st !== '반영') continue;
-    if (hit && samePay(hit[1], p)) continue;
-    await db.put('drivepay/' + (hit ? hit[0] : 'x' + row), Object.assign({}, p, { st: '반영', by: 'excel', at: now })); n++;
-  }
-  for (const [row, [id, p]] of Object.entries(byRow)) {
-    if (p.st === '반영' && !xl.pays[row]) { await db.del('drivepay/' + id); n++; }
   }
   return n;
 }
 
+const ym = s => (s || '').slice(0, 7);
 async function plan(db) {
   const acts = [];
   const fsDays = await db.list('drive'), fsPays = await db.list('drivepay');
+  let old = 0;
   Object.entries(fsDays).forEach(([id, d]) => {
     if (d.st !== '대기' || !d.date) return;
+    if (d.date < FROM) { old++; return; }
     const a = { type: 'day', id, at: d.at || '', date: d.date, kind: d.kind || '실적' };
-    ['point', 'cash', 'account', 'supplies', 'other'].forEach(k => { a[k] = nz(d[k]); });
-    ['charge', 'toll'].forEach(k => { if (k in d) { a['has_' + k] = true; a[k] = d[k]; } });
+    NUMS.forEach(k => { a[k] = nz(d[k]); });
     acts.push(a);
   });
-  Object.entries(fsPays).forEach(([id, p]) => {
-    if (p.st === '대기') acts.push({ type: 'pay-add', id, at: p.at || '', paid: p.paid, month: (p.month || '').slice(0, 7) + '-01', ar: nz(p.ar), sj: nz(p.sj), memo: p.memo || '' });
-    else if (p.st === '삭제대기' && p.row) acts.push({ type: 'pay-del', id, at: p.at || '', row: p.row, paid: p.paid });
+  // 송금: 대기·삭제대기가 있는 달만 그 달 웹 기록 전체를 더해 엑셀 칸을 다시 적음
+  const months = new Set();
+  Object.values(fsPays).forEach(p => { if ((p.st === '대기' || p.st === '삭제대기') && p.month) { if (ym(p.month) >= ym(FROM)) months.add(ym(p.month)); else old++; } });
+  [...months].sort().forEach(m => {
+    const live = Object.entries(fsPays).filter(([, p]) => ym(p.month) === m && (p.st === '대기' || p.st === '반영')).sort((a, b) => (a[1].paid || '').localeCompare(b[1].paid || ''));
+    acts.push({ type: 'pay-month', month: m + '-01',
+      sj: live.map(([, p]) => nz(p.sj)).filter(Boolean), ar: live.map(([, p]) => nz(p.ar)).filter(Boolean),
+      ids: live.filter(([, p]) => p.st === '대기').map(([id, p]) => id + '|' + (p.at || '')),
+      dels: Object.entries(fsPays).filter(([, p]) => ym(p.month) === m && p.st === '삭제대기').map(([id]) => id) });
   });
-  acts.sort((a, b) => (a.date || a.paid || '').localeCompare(b.date || b.paid || ''));
-  return acts;
+  acts.sort((a, b) => (a.date || a.month || '').localeCompare(b.date || b.month || ''));
+  return { acts, old };
 }
 
 async function commit(db, done) {
@@ -161,11 +145,14 @@ async function commit(db, done) {
     if (a.type === 'day') {
       const cur = fsDays[a.id]; if (!cur || (cur.at || '') !== a.at) { console.log('그사이 웹에서 고침, 다음에 반영: ' + a.date); continue; }
       await db.put('drive/' + a.id, Object.assign({}, cur, { st: '반영', syncedAt: now })); console.log('반영: ' + a.date);
-    } else if (a.type === 'pay-add') {
-      const cur = fsPays[a.id]; if (!cur) continue;
-      await db.put('drivepay/' + a.id, Object.assign({}, cur, { st: '반영', row: a.row, syncedAt: now })); console.log('송금 반영: ' + a.paid + ' (' + a.row + '행)');
-    } else if (a.type === 'pay-del') {
-      await db.del('drivepay/' + a.id); console.log('송금 삭제: ' + a.paid);
+    } else if (a.type === 'pay-month') {
+      for (const x of (a.ids || [])) {
+        const [id, at] = String(x).split('|'); const cur = fsPays[id];
+        if (!cur || (cur.at || '') !== at) continue;
+        await db.put('drivepay/' + id, Object.assign({}, cur, { st: '반영', row: a.row, syncedAt: now }));
+      }
+      for (const id of (a.dels || [])) await db.del('drivepay/' + id);
+      console.log('송금 반영: ' + ym(a.month) + ' (' + a.row + '행)');
     }
   }
 }
@@ -182,9 +169,9 @@ async function main() {
     const n = await mirror(db, readExcel(XLSX, await readWorkbook(XLSX, cfg.excelPath)));
     if (n) console.log('엑셀 → 웹 ' + n + '건');
   } else if (cmd === 'plan') {
-    const acts = await plan(db);
+    const { acts, old } = await plan(db);
     fs.writeFileSync(arg, JSON.stringify(acts), 'utf8');
-    console.log('할 일 ' + acts.length + '건');
+    console.log('할 일 ' + acts.length + '건' + (old ? ` (새 파일 시작월 ${ym(FROM)} 이전 대기 ${old}건은 적지 않음)` : ''));
   } else if (cmd === 'commit') {
     const raw = fs.readFileSync(arg, 'utf8').replace(/^﻿/, '');
     const done = JSON.parse(raw); await commit(db, Array.isArray(done) ? done : [done]);

@@ -1,54 +1,49 @@
-# 대리운전 웹 입력 → 정산 엑셀 DATA(일일 수입)·지급기록(송금)에 적고, 적은 항목을 돌려줍니다. (2026-12-16)
-# 액션: type=day(date, point, cash, account, supplies, other, kind, has_charge/charge, has_toll/toll)
-#       type=pay-add(paid, month, ar, sj, memo) → 빈 행에 추가하고 row 를 돌려줌
-#       type=pay-del(row, paid) → 그 행의 날짜가 맞을 때만 A~E 를 비움
+﻿# 대리운전 웹 입력 → 새 정산 엑셀(2026-12-17)에 적고, 적은 항목을 돌려줍니다.
+# 액션: type=day(date, point, cash, account, supplies, other, kind) → 숨김 '대리운전입력' 시트(A 날짜 ~ G 실적/예상). 그 날짜 행이 없으면 빈 행에 추가
+#       type=pay-month(month, sj[], ar[]) → '대리운전' 탭 입력표(머리글 '월'·'성진 지급')의 그 달 행 E(성진 지급)·F(아라 지급)에 합계 식(=30000+20000), 없으면 비움. row 를 돌려줌
 function Invoke-DriveActions([string]$ExcelPath, $Actions, [scriptblock]$Log) {
   $xl = New-Object -ComObject Excel.Application; $xl.Visible = $false; $xl.DisplayAlerts = $false
   $done = @()
+  $wb = $null
   try {
     $wb = $xl.Workbooks.Open($ExcelPath)
-    $ds = $wb.Worksheets.Item('DATA'); $ps = $wb.Worksheets.Item('지급기록')
-    $base = [datetime]'2026-03-08'
-    $findRow = {
+    $ds = $wb.Worksheets.Item('대리운전입력'); $dv = $wb.Worksheets.Item('대리운전')
+    $findDay = {
       param([datetime]$d)
       $oa = $d.ToOADate()
-      $g = [int]($d - $base).TotalDays + 2
-      if ($g -ge 2 -and $g -le 1999 -and $ds.Cells.Item($g, 1).Value2 -eq $oa) { return $g }
-      for ($r = 2; $r -le 1999; $r++) { if ($ds.Cells.Item($r, 1).Value2 -eq $oa) { return $r } }
+      for ($r = 2; $r -le 3000; $r++) {
+        $v = $ds.Cells.Item($r, 1).Value2
+        if ($null -eq $v -or "$v" -eq '') { return -$r }   # 첫 빈 행(음수로 표시)
+        if ($v -eq $oa) { return $r }
+      }
       0
     }
+    $hdr = 0
+    for ($r = 30; $r -le 80; $r++) { if ($dv.Cells.Item($r, 2).Text.Trim() -eq '월' -and $dv.Cells.Item($r, 5).Text.Trim() -eq '성진 지급') { $hdr = $r; break } }
+    $sumFormula = { param($xs) $a = @($xs | Where-Object { $_ }); if (-not $a.Count) { return $null }; if ($a.Count -eq 1) { return [string][double]$a[0] }; '=' + (($a | ForEach-Object { [string][double]$_ }) -join '+') }
     foreach ($a in $Actions) {
       if ($a.type -eq 'day') {
-        $r = & $findRow ([datetime]::ParseExact($a.date, 'yyyy-MM-dd', $null))
-        if (-not $r) { & $Log ("DATA 시트에 " + $a.date + " 날짜가 없어 건너뜁니다."); continue }
-        $ds.Cells.Item($r, 4).Value2 = [double]$a.point
-        $ds.Cells.Item($r, 5).Value2 = [double]$a.cash
-        $ds.Cells.Item($r, 6).Value2 = [double]$a.account
-        $ds.Cells.Item($r, 9).Value2 = [double]$a.supplies
-        $ds.Cells.Item($r, 10).Value2 = [double]$a.other
-        if ($a.has_charge) { if ($null -eq $a.charge) { $ds.Cells.Item($r, 7).ClearContents() | Out-Null } else { $ds.Cells.Item($r, 7).Value2 = [double]$a.charge } }
-        if ($a.has_toll) { if ($null -eq $a.toll) { $ds.Cells.Item($r, 8).ClearContents() | Out-Null } else { $ds.Cells.Item($r, 8).Value2 = [double]$a.toll } }
-        $ds.Cells.Item($r, 18).Value2 = [string]$a.kind
+        $r = & $findDay ([datetime]::ParseExact($a.date, 'yyyy-MM-dd', $null))
+        if ($r -eq 0) { & $Log '대리운전입력 시트에 빈 행이 없어 멈췄습니다.'; break }
+        if ($r -lt 0) { $r = -$r; $ds.Cells.Item($r, 1).Value2 = ([datetime]::ParseExact($a.date, 'yyyy-MM-dd', $null)).ToOADate(); $ds.Cells.Item($r, 1).NumberFormat = 'yyyy-mm-dd' }
+        $ds.Cells.Item($r, 2).Value2 = [double]$a.point
+        $ds.Cells.Item($r, 3).Value2 = [double]$a.cash
+        $ds.Cells.Item($r, 4).Value2 = [double]$a.account
+        $ds.Cells.Item($r, 5).Value2 = [double]$a.supplies
+        $ds.Cells.Item($r, 6).Value2 = [double]$a.other
+        $ds.Cells.Item($r, 7).Value2 = [string]$a.kind
         $done += $a
-      } elseif ($a.type -eq 'pay-add') {
+      } elseif ($a.type -eq 'pay-month') {
+        if (-not $hdr) { & $Log "대리운전 탭에서 입력표(월·성진 지급) 머리글을 찾지 못했습니다."; continue }
+        $oa = ([datetime]::ParseExact($a.month, 'yyyy-MM-dd', $null)).ToOADate()
         $row = 0
-        for ($r = 6; $r -le 1005; $r++) {
-          $empty = $true; for ($c = 1; $c -le 5; $c++) { if ($ps.Cells.Item($r, $c).Text.Trim() -ne '') { $empty = $false; break } }
-          if ($empty) { $row = $r; break }
+        for ($r = $hdr + 1; $r -le $hdr + 400; $r++) { if ($dv.Cells.Item($r, 2).Value2 -eq $oa) { $row = $r; break } }
+        if (-not $row) { & $Log ("대리운전 탭 입력표에 " + $a.month.Substring(0, 7) + " 행이 없어 건너뜁니다."); continue }
+        foreach ($p in @(@(5, $a.sj), @(6, $a.ar))) {
+          $f = & $sumFormula $p[1]
+          if ($null -eq $f) { $dv.Cells.Item($row, $p[0]).ClearContents() | Out-Null } else { $dv.Cells.Item($row, $p[0]).Formula = $f }
         }
-        if (-not $row) { & $Log '지급기록 표에 빈 행이 없어 멈췄습니다.'; break }
-        $ps.Cells.Item($row, 1).Value2 = ([datetime]::ParseExact($a.paid, 'yyyy-MM-dd', $null)).ToOADate()
-        $ps.Cells.Item($row, 2).Value2 = ([datetime]::ParseExact($a.month, 'yyyy-MM-dd', $null)).ToOADate()
-        $ps.Cells.Item($row, 3).Value2 = [double]$a.ar
-        $ps.Cells.Item($row, 4).Value2 = [double]$a.sj
-        if ($a.memo) { $ps.Cells.Item($row, 5).Value2 = [string]$a.memo }
         $a | Add-Member -NotePropertyName row -NotePropertyValue $row -Force
-        $done += $a
-      } elseif ($a.type -eq 'pay-del') {
-        $r = [int]$a.row
-        $want = ([datetime]::ParseExact($a.paid, 'yyyy-MM-dd', $null)).ToOADate()
-        if ($ps.Cells.Item($r, 1).Value2 -ne $want) { & $Log ("지급기록 " + $r + "행 날짜가 달라 삭제하지 않았습니다."); continue }
-        for ($c = 1; $c -le 5; $c++) { $ps.Cells.Item($r, $c).ClearContents() | Out-Null }
         $done += $a
       }
     }

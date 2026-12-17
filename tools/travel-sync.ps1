@@ -1,6 +1,6 @@
 ﻿# 여행 메뉴에서 '월 고정비로 넣기'를 체크한 여행비를 정산 엑셀 '대리운전 고정비' 표에 반영합니다.
 # auto-sync 의 watch.ps1 이 10분마다 부르고, 직접 실행해도 됩니다.
-# 0) 엑셀 대시보드 값을 성진 전용 칸에 올림(dash-sync.js) 1) 여행 저장소에서 할 일 계산 → 2) Excel(COM)로 행 추가·삭제 → 3) 여행 저장소에 '반영' 기록 → 4) 정산 앱 반영
+# 0) 엑셀 값을 가족 앱(Firestore settle·owner)에 올림(home-sync.js, 2026-12-17) 1) 여행 저장소에서 할 일 계산 → 2) Excel(COM)로 행 추가·삭제 → 3) 여행 저장소에 '반영' 기록 → 4) 정산 앱 반영
 # 엑셀 창이 열려 있으면 이번 차례는 건너뜁니다(다음 차례에 다시 시도).
 param([switch]$Quiet)
 $ErrorActionPreference = 'Stop'
@@ -17,8 +17,8 @@ $env:FIREBASE_SA = ConvertTo-Plain (Import-Clixml $keyFile)
 $planFile = Join-Path $env:TEMP 'travel-sync-plan.json'
 $doneFile = Join-Path $env:TEMP 'travel-sync-done.json'
 try {
-  # 성진 전용 '내 대시보드' 값 올리기(2026-12-15 추가). 실패해도 여행비 반영은 계속함
-  & $node (Join-Path $toolsDir 'dash-sync.js') | Out-Null
+  # 엑셀 → 가족 앱(대리운전·가계) 올리기(2026-12-17 새 정산 파일, home-sync.js). 바뀐 게 없으면 올리지 않음. 실패해도 여행비 반영은 계속함
+  $null = Invoke-SettleSync
   # 대리운전 웹 입력 ↔ 엑셀(2026-12-16 추가). 실패해도 여행비 반영은 계속함
   try { & (Join-Path $toolsDir 'drive-sync.ps1') -Quiet } catch { }
   & $node (Join-Path $toolsDir 'travel-sync.js') plan $planFile | Out-Null

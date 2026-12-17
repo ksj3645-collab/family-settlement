@@ -4,7 +4,9 @@
  * 엑셀에서 직접 고친 값도 PC가 이 화면으로 다시 올립니다(반영된 칸만, 대기 중인 칸은 건드리지 않음).
  *   drive/d-YYYY-MM-DD : { date, point, cash, account, supplies, other, charge, toll, kind, st, at, by }
  *   drivepay/<id>      : { paid, month, ar, sj, memo, st, row, at, by }
- *   owner/year-YYYY    : 월정산 월별 값(dash-sync.js) → 그 달 '대리운전으로 벌어야 할 돈'·필요 근무일
+ *   settle/data        : 대리운전정산 한 달 한 줄(home-sync.js) → 그 달 '대리운전으로 벌어야 할 돈'(성진+아라 합계)
+ * 2026-12-17 새 정산 파일: 일일 수입은 숨김 '대리운전입력' 시트, 송금은 '대리운전' 탭 입력표의 그 달 성진·아라 지급(월 합계)에 적습니다.
+ *   국민카드 청구액·톨비는 엑셀 대리운전 탭 입력표에서 넣습니다(이 화면의 월말 충전비·톨비 칸은 뺌).
  * 읽기·쓰기는 Firestore 규칙에서 성진 이메일만 허용합니다. */
 import { initFamily, onFamily } from './family.js';
 
@@ -77,7 +79,7 @@ function subscribe() {
   const fail = e => { D.err = e.code === 'permission-denied' ? '이 계정에서는 볼 수 없는 화면입니다. (Firestore 규칙 게시가 필요할 수 있습니다)' : '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
   un.push(api.watch('drive', rows => { D.days = {}; rows.forEach(([id, d]) => { if (id.startsWith('d-')) D.days[d.date || id.slice(2)] = d; }); D.ready |= 1; draw(true); }, fail));
   un.push(api.watch('drivepay', rows => { D.pays = Object.fromEntries(rows); D.ready |= 2; draw(true); }, fail));
-  un.push(api.watch('owner', rows => { D.year = {}; rows.forEach(([id, d]) => { if (id.startsWith('year-')) D.year[id.slice(5)] = d; }); D.ready |= 4; draw(true); }, () => { D.ready |= 4; draw(true); }));
+  un.push(api.watch('settle', rows => { D.year = {}; rows.forEach(([id, d]) => { if (id === 'data') (d.months || []).forEach(x => { D.year[x.m] = x; }); }); D.ready |= 4; draw(true); }, () => { D.ready |= 4; draw(true); }));
 }
 
 // 시험 화면용 예시 자료(실제 금액 아님)
@@ -91,11 +93,10 @@ function seedDemo() {
     api.set('drive/d-' + d, { date: d, point: 0, cash: v, account: 0, supplies: 0, other: 0, kind: d <= t ? '실적' : '예상', st: i % 7 === 3 ? '대기' : '반영', at: new Date().toISOString(), by: 'excel' });
   });
   api.set('drivepay/demo1', { paid: m + '-03', month: shiftMonth(m, -1), ar: 230000, sj: 370000, memo: '예시', st: '반영', row: 11 });
-  api.set('owner/year-' + m.slice(0, 4), { year: m.slice(0, 4), months: [{ m, salary: 3200000, bonus: 0, drive: 450000, income: 3650000, expense: 3480000, shortfall: 280000, needGross: 1000000, workDays: 15 }] });
 }
 
 const editing = () => host && host.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
-const rowOfMonth = m => ((D.year[m.slice(0, 4)] || {}).months || []).find(x => x.m === m) || null;
+const rowOfMonth = m => D.year[m] || null;
 const dayDoc = d => D.days[d] || null;
 const income = r => r ? INCOME.reduce((s, k) => s + (r[k] || 0), 0) : 0;
 const cost = r => r ? COST.reduce((s, k) => s + (r[k] || 0), 0) : 0;
@@ -105,10 +106,9 @@ function summary(m) {
   let got = 0, plan = 0, worked = 0;
   ds.forEach(d => { const r = dayDoc(d); const v = income(r); if (!v) return; if (r.kind === '실적') { got += v; worked++; } else plan += v; }); // 번 돈 = '실적'으로 표시한 날만(2026-12-16 성진님 결정)
   const row = rowOfMonth(m);
-  const need = row && typeof row.needGross === 'number' ? row.needGross : null;
+  const need = row && typeof row.need === 'number' ? row.need : null;
   const left = need == null ? null : Math.max(0, need - got);
-  const avg = worked ? got / worked : DAILY;
-  return { got, plan, need, left, worked, leftDays: left == null ? null : Math.ceil(left / Math.max(avg, 1)), avg, row };
+  return { got, plan, need, left, worked, row };
 }
 
 function draw(fromData) {
@@ -132,13 +132,13 @@ function draw(fromData) {
       <div class="hl"><span>대리운전으로 벌어야 할 돈</span><b class="num">${s.need == null ? '—' : won(s.need) + '<small>원</small>'}</b>${s.need ? `<div class="dv-bar" style="background:rgba(255,255,255,.3)"><i style="width:${pct.toFixed(1)}%;background:#fff"></i></div>` : ''}</div>
       <div><span>번 돈 (실적)</span><b class="num">${won(s.got)}<small>원</small></b></div>
       <div><span>앞으로 더 벌 돈</span><b class="num">${s.left == null ? '—' : won(s.left) + '<small>원</small>'}</b></div>
-      <div><span>남은 근무일 (하루 ${won(Math.round(s.avg / 1000) * 1000)}원 기준)</span><b class="num">${s.leftDays == null ? '—' : s.leftDays + '<small>일</small>'}</b></div>
+      <div><span>예상 포함 (${s.worked}일 운행)</span><b class="num">${won(s.got + s.plan)}<small>원</small></b></div>
     </div>
     <div class="seg"><button data-tab="day" aria-pressed="${D.tab === 'day'}">일일 수입</button><button data-tab="pay" aria-pressed="${D.tab === 'pay'}">송금 기록</button></div>
     <div class="card dv-wide">${D.tab === 'day' ? dayTable(m) : payView(m)}</div>
     <div class="dv-note">${waitN ? `<b style="color:var(--warn)">엑셀 반영 대기 ${waitN}건</b> · ` : ''}PC가 10분마다 엑셀이 닫혀 있을 때 엑셀에 적습니다. 엑셀에서 직접 고친 값도 이 화면에 다시 올라옵니다.<br>
-      입력: 숫자 입력 후 Enter(아래 칸) · Tab(오른쪽 칸) · 엑셀에서 여러 칸을 복사해 붙여넣기 가능 · 빈칸은 0으로 적습니다(월말 충전비·톨비는 빈칸 = 미확정).
-      ${s.row ? '' : '<br>이 달의 \'벌어야 할 돈\'은 엑셀 월정산이 저장·반영되면 나타납니다.'}</div></div>`;
+      입력: 숫자 입력 후 Enter(아래 칸) · Tab(오른쪽 칸) · 엑셀에서 여러 칸을 복사해 붙여넣기 가능 · 빈칸은 0으로 적습니다. 국민카드 청구액·톨비는 엑셀 대리운전 탭 입력표에 넣습니다.
+      ${s.row ? '' : '<br>이 달의 \'벌어야 할 돈\'은 엑셀이 저장·반영되면 나타납니다.'}</div></div>`;
   bind(m);
 }
 
@@ -161,9 +161,7 @@ function dayTable(m) {
   const tin = tot.point + tot.cash + tot.account, tco = tot.supplies + tot.other;
   return `<table class="dv-tbl"><thead><tr><th>날짜</th>${COLS.map(([, t]) => `<th>${t}</th>`).join('')}<th>구분</th><th>순수익</th><th>엑셀</th></tr></thead>
     <tbody>${rows}<tr class="tot"><td>합계</td>${COLS.map(([k]) => `<td class="num">${won(tot[k])}</td>`).join('')}<td></td><td class="num">${won(tin - tco)}</td><td></td></tr></tbody></table>
-    <div class="dv-end"><b>월말 비용 (${+last.slice(5, 7)}/${+last.slice(8)} 칸)</b>
-      <label>충전비 <input inputmode="numeric" data-end="charge" value="${fmt(L.charge)}" placeholder="미확정"></label>
-      <label>톨게이트비 <input inputmode="numeric" data-end="toll" value="${fmt(L.toll)}" placeholder="미확정"></label></div>`;
+`;
 }
 
 function payView(m) {

@@ -24,6 +24,9 @@
   // 성진 전용 'Monthly · 월 운용'(2026-12-15): roles/owner 가 읽히는 계정에만 메뉴가 보이고, 값은 Firestore owner 컬렉션(성진만 읽기)
   let dashMod = null;
   const loadDash = () => dashMod ? Promise.resolve(dashMod) : import('./dash.js').then(m => (dashMod = m));
+  // 대리운전 정산(2026-12-17 새 정산 파일, 한 달 단위): Firestore settle/data, 부모만 읽기. 가족 비밀번호·data.enc.json 은 더 쓰지 않음
+  let settleMod = null;
+  const loadSettle = () => settleMod ? Promise.resolve(settleMod) : import('./settle.js').then(m => (settleMod = m));
   // 성진 전용 '대리운전 입력'(2026-12-16): PC에서 일일 수입·송금 기록 입력 → PC 자동반영이 엑셀에 적음
   let driveMod = null;
   const loadDrive = () => driveMod ? Promise.resolve(driveMod) : import('./drive.js').then(m => (driveMod = m));
@@ -33,14 +36,14 @@
   function renderSections() {
     const el = $('#sections'); if (!el) return;
     el.hidden = !signedIn();
-    el.innerHTML = SECTIONS.filter(([k]) => allowed().includes(k)).map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${k === 'settle' && allowed().length > 3 ? '정산' : t}</button>`).join('');
+    el.innerHTML = SECTIONS.filter(([k]) => allowed().includes(k)).map(([k, t]) => `<button data-sec="${k}" aria-pressed="${S.section === k}">${k === 'settle' && allowed().length > 3 ? '대리운전' : t}</button>`).join('');
     el.querySelectorAll('[data-sec]').forEach(b => b.onclick = () => {
       if (S.section === b.dataset.sec) { if (travelMod && S.section === 'travel') { travelMod.backToList(); render(); } if (booksMod && S.section === 'books') { booksMod.backToTop(); render(); } return; }
       S.section = b.dataset.sec; store.set(LS.section, S.section); render(); window.scrollTo({ top: 0 });
     });
     $('.brand h1').textContent = TITLES[S.section] || '가족노트';
-    $('#stamp').hidden = S.section !== 'settle';
-    const foot = $('.foot'); if (foot) foot.hidden = S.section !== 'settle';
+    $('#stamp').hidden = true;
+    const foot = $('.foot'); if (foot) foot.hidden = true;
   }
   try { const v = JSON.parse(store.get(LS.view) || '{}'); if (v.tab) S.tab = v.tab; } catch (e) { }
 
@@ -170,10 +173,11 @@
     if (S.section !== 'books' && booksMod) booksMod.unmount();
     if (S.section !== 'dash' && dashMod) dashMod.unmount();
     if (S.section !== 'drive' && driveMod) driveMod.unmount();
-    if (S.section === 'travel' || S.section === 'books' || S.section === 'dash' || S.section === 'drive') {
+    if (S.section !== 'settle' && settleMod) settleMod.unmount();
+    if (['travel', 'books', 'dash', 'drive', 'settle'].includes(S.section)) {
       main.innerHTML = '<div class="empty">여는 중입니다…</div>';
       const sec = S.section;
-      (sec === 'travel' ? loadTravel() : sec === 'books' ? loadBooks() : sec === 'drive' ? loadDrive() : loadDash()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
+      (sec === 'travel' ? loadTravel() : sec === 'books' ? loadBooks() : sec === 'drive' ? loadDrive() : sec === 'settle' ? loadSettle() : loadDash()).then(m => { if (S.section === sec) m.mount(main); }).catch(e => { main.innerHTML = `<div class="empty">메뉴를 열지 못했습니다. 인터넷 연결을 확인하세요.<br>${esc(e.message)}</div>`; });
       return;
     }
     if (!S.data) { if (!S.loading) { S.loading = true; load(true).finally(() => { S.loading = false; }); } return; }
@@ -393,7 +397,7 @@
   function renderTabbar() {
     let tb = $('#tabbar');
     if (!tb) { tb = document.createElement('nav'); tb.id = 'tabbar'; tb.className = 'tabbar'; document.body.appendChild(tb); }
-    tb.hidden = S.section !== 'settle' || !S.data;
+    tb.hidden = true; // 예전 주 단위 정산 탭(새 정산은 settle.js 가 자체 탭을 씀)
     tb.innerHTML = '<div class="in">' + TABS.map(([k, t, ic]) => `<button data-tab="${k}" aria-selected="${S.tab === k}"><svg viewBox="0 0 24 24">${ic}</svg>${t}</button>`).join('') + '</div>';
     tb.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; store.set(LS.view, JSON.stringify({ tab: S.tab })); render(); window.scrollTo({ top: 0 }); });
   }
@@ -487,14 +491,12 @@
   // ---------- 메뉴 ----------
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-  $('#btnRefresh').onclick = () => load(false);
+  $('#btnRefresh').onclick = () => location.reload(); // 자료는 Firestore 에서 실시간으로 받음
   $('#btnMenu').onclick = () => {
     const sh = openSheet(`<button class="close" data-close aria-label="닫기">✕</button><div class="grab"></div><h3>메뉴</h3>
       <div class="menu-list" style="margin-top:10px">
         <button data-act="install">홈 화면에 설치하기</button>
-        ${famState && famState.role === 'parent' ? `<button data-act="admin">데이터 업데이트 (관리자)</button>
-        <button data-act="plan">여행 계획 올리기 (엑셀)</button>
-        <button data-act="lock">정산 잠그기 (이 기기)</button>` : ''}
+        ${famState && famState.role === 'parent' ? `<button data-act="plan">여행 계획 올리기 (엑셀)</button>` : ''}
         ${signedIn() ? `<button data-act="logout">가족 로그아웃 (${esc(famState.name)})</button>` : ''}
       </div>`);
     const on = (a, f) => { const b = sh.querySelector(`[data-act=${a}]`); if (b) b.onclick = f; };
@@ -623,7 +625,7 @@
   }
 
   // ---------- 시작 ----------
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.env && S.data) load(true); });
+  // 예전 data.enc.json 자동 새로고침은 2026-12-17 Firestore 전환으로 뺌
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   boot();
 

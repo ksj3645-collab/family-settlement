@@ -18,6 +18,8 @@ service cloud.firestore {
     // 성진 전용 '대리운전 입력'(2026-12-16): 웹에서 읽고 쓰기, PC 자동반영(서비스 계정)이 엑셀과 맞춤
     match /drive/{id} { allow read, write: if owner(); }
     match /drivepay/{id} { allow read, write: if owner(); }
+    // 대리운전 정산(2026-12-17 새 정산 파일): 부모 두 사람 읽기. 쓰기는 PC 자동반영(서비스 계정)만
+    match /settle/{id} { allow read: if parent(); }
     match /plans/{id} { allow read: if family(); allow write: if parent(); }
     match /meta/{id} { allow read: if family(); allow write: if parent(); }
     match /rewards/{id} { allow read: if family(); allow write: if parent(); }
