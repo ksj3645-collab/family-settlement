@@ -200,3 +200,5 @@ button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;col
 .bk-strip .nx,.bk-ladder .nx{background:#eef6ff;box-shadow:0 0 0 2px #8fc2ff inset}
 .bk-strip .done,.bk-ladder .done{opacity:.75}
 .bk-ladtx{display:flex;flex-direction:column;gap:5px;font-size:12.5px;margin-top:6px}
+.bk-ta{resize:vertical;min-height:84px;font:inherit;line-height:1.5;margin-top:8px}
+.bk-edb{display:flex;gap:8px;margin-top:12px}.bk-edb .btn{flex:1;margin:0}.bk-edb .btn.ghost{flex:0 0 32%}

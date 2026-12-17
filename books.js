@@ -250,7 +250,7 @@ function shelfView() {
   <div class="sec">가족 책장</div>
   <div class="card">${feed.map(b => `<div class="bk-it"><div><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
       <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
-      ${b.uid === user.uid ? `<button class="tv-link" data-del="${esc(b.id)}">지우기</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
+      ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
 }
@@ -366,6 +366,32 @@ function titleSheet() {
   sh.querySelectorAll('[data-t]').forEach(b => b.onclick = () => api.merge('users/' + user.uid, { title: b.dataset.t }).then(close).catch(fail));
 }
 
+// 내 기록 수정: 제목·별점·장르·후기·작가·시리즈·추천·날짜. 지우기도 여기서.
+function editSheet(id) {
+  const b = D.books[id]; if (!b || b.uid !== user.uid) return;
+  let st = b.stars || 0, gn = b.genre || '';
+  const sh = sheet(`<h3>기록 수정</h3>
+    <input class="input" id="edTitle" maxlength="80" placeholder="책 제목" value="${esc(b.title)}">
+    <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-es="${i}" class="${i <= st ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
+    <div class="bk-genres">${GENRES.map(x => `<button data-eg="${x}" class="${x === gn ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <textarea class="input bk-ta" id="edNote" maxlength="200" rows="4" placeholder="한 줄 후기 (선택)">${esc(b.note)}</textarea>
+    <input class="input" id="edAuthor" maxlength="40" placeholder="작가" value="${esc(b.author)}">
+    <input class="input" id="edSeries" maxlength="40" placeholder="시리즈 이름" value="${esc(b.series)}">
+    <label class="tv-check"><input type="checkbox" id="edEnd" ${b.seriesEnd ? 'checked' : ''}><span><b>시리즈 마지막 권</b></span></label>
+    <label class="tv-check"><input type="checkbox" id="edRec" ${b.rec ? 'checked' : ''}><span><b>가족에게 추천</b></span></label>
+    <div class="bk-row"><label class="tv-sub" for="edDate">읽은 날</label><input class="input bk-date" id="edDate" type="date" value="${esc(b.date)}"></div>
+    <div class="bk-edb"><button class="btn" id="edSave">저장</button><button class="btn ghost" id="edDel">지우기</button></div>`);
+  const q = s => sh.querySelector(s);
+  sh.querySelectorAll('[data-es]').forEach(x => x.onclick = () => { st = +x.dataset.es; sh.querySelectorAll('[data-es]').forEach(y => y.classList.toggle('on', +y.dataset.es <= st)); });
+  sh.querySelectorAll('[data-eg]').forEach(x => x.onclick = () => { gn = gn === x.dataset.eg ? '' : x.dataset.eg; sh.querySelectorAll('[data-eg]').forEach(y => y.classList.toggle('on', y.dataset.eg === gn)); });
+  q('#edSave').onclick = () => {
+    const title = q('#edTitle').value.trim(); if (!title) return toast('책 제목을 적어 주세요');
+    api.merge('books/' + id, { title, stars: st, genre: gn, note: q('#edNote').value.trim(), author: q('#edAuthor').value.trim(), series: q('#edSeries').value.trim(), seriesEnd: q('#edEnd').checked, rec: q('#edRec').checked, date: q('#edDate').value || b.date, edited: new Date().toISOString() })
+      .then(() => { cache.clear(); close(); toast('수정했습니다'); }).catch(fail);
+  };
+  q('#edDel').onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + id).then(() => { cache.clear(); close(); }).catch(fail); };
+}
+
 // ---------- 동작 ----------
 function bind() {
   const $ = s => host.querySelector(s), $$ = s => host.querySelectorAll(s);
@@ -376,7 +402,7 @@ function bind() {
   $$('[data-g]').forEach(b => b.onclick = () => groupSheet(b.dataset.g));
   $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
   $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
-  $$('[data-del]').forEach(b => b.onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + b.dataset.del).catch(fail); });
+  $$('[data-edit]').forEach(b => b.onclick = () => editSheet(b.dataset.edit));
   $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
   $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
