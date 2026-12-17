@@ -202,3 +202,11 @@ button.card{display:block;width:100%;text-align:left;border:0;cursor:pointer;col
 .bk-ladtx{display:flex;flex-direction:column;gap:5px;font-size:12.5px;margin-top:6px}
 .bk-ta{resize:vertical;min-height:84px;font:inherit;line-height:1.5;margin-top:8px}
 .bk-edb{display:flex;gap:8px;margin-top:12px}.bk-edb .btn{flex:1;margin:0}.bk-edb .btn.ghost{flex:0 0 32%}
+.bk-it{justify-content:flex-start}.bk-bd{flex:1;min-width:0}
+.bk-cv{flex:none;width:40px;height:58px;border-radius:6px;object-fit:cover;box-shadow:0 1px 4px rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff}
+.bk-cv img{width:100%;height:100%;object-fit:cover}
+.bk-cv.ph{background:var(--chip);box-shadow:none;border:1px dashed var(--line);font-size:16px;color:var(--faint)}
+.bk-ph{display:flex;align-items:center;gap:10px;margin-top:8px;cursor:pointer}
+.bk-ph b{display:block;font-size:13px}.bk-ph small{font-size:11.5px;color:var(--muted)}
+.bk-ph .bk-cv.ph{border-color:#ffb5a3;background:#fff8f5}
+.bk-it>[data-edit]{white-space:nowrap;align-self:flex-start}

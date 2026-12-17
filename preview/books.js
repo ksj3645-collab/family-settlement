@@ -140,7 +140,7 @@ const rw = id => D.rewards[id] || (/^m\d\d$/.test(id) ? D.rewards.mission : DEF_
 
 // ---------- 상태 ----------
 const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, reacts: {}, replies: {}, ready: false, err: '' };
-let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', listeners = [];
+let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', cover = '', listeners = [];
 const yearBooks = y => Object.entries(D.books).map(([id, b]) => ({ id, ...b })).filter(b => String(b.date).startsWith(y));
 const people = () => Object.entries(D.users).map(([uid, v]) => ({ uid, ...v })).filter(p => FAMILY.includes(p.name)).sort((a, b) => FAMILY.indexOf(a.name) - FAMILY.indexOf(b.name));
 const customOf = (uid, yr) => Object.entries(D.custom).map(([id, c]) => ({ id: 'cu_' + id, ...c })).filter(c => c.to === uid && String(c.date).startsWith(yr));
@@ -237,6 +237,7 @@ function shelfView() {
   ${due.length ? `<div class="card bk-due"><h3>🎁 지급할 보상</h3>${due.map(d => `<div class="item"><span class="nm">${esc(SHORT[d.name] || d.name)} · ${esc(d.s.name)}</span><span class="st"><button class="tv-pill" data-pay="${esc(d.key)}">지급 완료</button></span><span class="meta">${rewardTxt(d.r)}</span></div>`).join('')}</div>` : ''}
   <div class="card bk-add"><h3>책 기록하기</h3>
     <input class="input" id="bkTitle" maxlength="80" placeholder="책 제목">
+    ${coverPick('bkCover', cover)}
     <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${i <= stars ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
     <div class="bk-genres">${GENRES.map(x => `<button data-genre="${x}" class="${x === genre ? 'on' : ''}">${x}</button>`).join('')}</div>
     <input class="input" id="bkNote" maxlength="200" placeholder="한 줄 후기 (선택)">
@@ -250,7 +251,7 @@ function shelfView() {
     <button class="btn" data-act="save">저장</button>
   </div>
   ${newSocial()}<div class="sec">가족 책장</div>
-  <div class="card">${feed.map(b => `<div class="bk-it"><div><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
+  <div class="card">${feed.map(b => `<div class="bk-it">${coverImg(b)}<div class="bk-bd"><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
       <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div>${social(b)}</div>
       ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
@@ -406,12 +407,29 @@ function seedSocial(uid, names) {
   try { localStorage.setItem('bkSeen_demo', '2000'); } catch (e) { }
 }
 
+// ---------- 책표지 사진: 폰 사진을 가로 120px로 줄여(약 5~15KB) 책 기록 안에 같이 저장. 사진 저장소는 쓰지 않음 ----------
+const okCover = c => typeof c === 'string' && c.startsWith('data:image/');
+const coverImg = b => okCover(b.cover) ? `<img class="bk-cv" src="${esc(b.cover)}" alt="">` : '<span class="bk-cv ph">📖</span>';
+const coverPick = (id, c) => `<label class="bk-ph"><input type="file" accept="image/*" id="${id}" hidden><span class="bk-cv ${okCover(c) ? '' : 'ph'}" data-cvp="${id}">${okCover(c) ? `<img src="${esc(c)}" alt="">` : '📷'}</span><span><b>표지 사진</b><small>${okCover(c) ? '누르면 바꾸기' : '선택 · 작게 줄여서 저장해요'}</small></span></label>`;
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const W = 120, H = Math.round(img.height * W / img.width), c = document.createElement('canvas'); c.width = W; c.height = Math.min(H, 180); c.getContext('2d').drawImage(img, 0, 0, W, H); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.72)); };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('사진을 읽지 못했습니다')); }; img.src = url;
+  });
+}
+function bindCover(root, id, set) {
+  const f = root.querySelector('#' + id); if (!f) return;
+  f.onchange = () => { const file = f.files && f.files[0]; if (!file) return; shrink(file).then(d => { set(d); const sp = root.querySelector(`[data-cvp="${id}"]`); sp.classList.remove('ph'); sp.innerHTML = `<img src="${d}" alt="">`; sp.nextElementSibling.querySelector('small').textContent = '누르면 바꾸기'; }).catch(e => toast(e.message)); };
+}
+
 // 내 기록 수정: 제목·별점·장르·후기·작가·시리즈·추천·날짜. 지우기도 여기서.
 function editSheet(id) {
   const b = D.books[id]; if (!b || b.uid !== user.uid) return;
-  let st = b.stars || 0, gn = b.genre || '';
+  let st = b.stars || 0, gn = b.genre || '', cv = okCover(b.cover) ? b.cover : '';
   const sh = sheet(`<h3>기록 수정</h3>
     <input class="input" id="edTitle" maxlength="80" placeholder="책 제목" value="${esc(b.title)}">
+    <div class="bk-row">${coverPick('edCover', cv)}${cv ? '<button class="tv-link" id="edCvDel">사진 빼기</button>' : ''}</div>
     <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-es="${i}" class="${i <= st ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
     <div class="bk-genres">${GENRES.map(x => `<button data-eg="${x}" class="${x === gn ? 'on' : ''}">${x}</button>`).join('')}</div>
     <textarea class="input bk-ta" id="edNote" maxlength="200" rows="4" placeholder="한 줄 후기 (선택)">${esc(b.note)}</textarea>
@@ -422,11 +440,13 @@ function editSheet(id) {
     <div class="bk-row"><label class="tv-sub" for="edDate">읽은 날</label><input class="input bk-date" id="edDate" type="date" value="${esc(b.date)}"></div>
     <div class="bk-edb"><button class="btn" id="edSave">저장</button><button class="btn ghost" id="edDel">지우기</button></div>`);
   const q = s => sh.querySelector(s);
+  bindCover(sh, 'edCover', d => { cv = d; });
+  if (q('#edCvDel')) q('#edCvDel').onclick = () => { cv = ''; const sp = sh.querySelector('[data-cvp="edCover"]'); sp.classList.add('ph'); sp.innerHTML = '📷'; q('#edCvDel').remove(); };
   sh.querySelectorAll('[data-es]').forEach(x => x.onclick = () => { st = +x.dataset.es; sh.querySelectorAll('[data-es]').forEach(y => y.classList.toggle('on', +y.dataset.es <= st)); });
   sh.querySelectorAll('[data-eg]').forEach(x => x.onclick = () => { gn = gn === x.dataset.eg ? '' : x.dataset.eg; sh.querySelectorAll('[data-eg]').forEach(y => y.classList.toggle('on', y.dataset.eg === gn)); });
   q('#edSave').onclick = () => {
     const title = q('#edTitle').value.trim(); if (!title) return toast('책 제목을 적어 주세요');
-    api.merge('books/' + id, { title, stars: st, genre: gn, note: q('#edNote').value.trim(), author: q('#edAuthor').value.trim(), series: q('#edSeries').value.trim(), seriesEnd: q('#edEnd').checked, rec: q('#edRec').checked, date: q('#edDate').value || b.date, edited: new Date().toISOString() })
+    api.merge('books/' + id, { title, stars: st, genre: gn, note: q('#edNote').value.trim(), author: q('#edAuthor').value.trim(), series: q('#edSeries').value.trim(), seriesEnd: q('#edEnd').checked, rec: q('#edRec').checked, date: q('#edDate').value || b.date, cover: cv, edited: new Date().toISOString() })
       .then(() => { cache.clear(); close(); toast('수정했습니다'); }).catch(fail);
   };
   q('#edDel').onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + id).then(() => { cache.clear(); close(); }).catch(fail); };
@@ -460,6 +480,7 @@ function bind() {
   $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
   const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
+  bindCover(host, 'bkCover', d => { cover = d; });
   const sv = $('[data-act=save]');
   if (sv) sv.onclick = async () => {
     const title = $('#bkTitle').value.trim(), date = $('#bkDate').value || today();
@@ -468,8 +489,8 @@ function bind() {
     const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y), y), rk0 = rankOf(user.uid).i;
     sv.disabled = true;
     try {
-      await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString() });
-      stars = 0; genre = ''; year = y; cache.clear();
+      await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString(), ...(cover ? { cover } : {}) });
+      stars = 0; genre = ''; cover = ''; year = y; cache.clear();
       const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
       const rk = rankOf(user.uid);
       if (rk.i > rk0) toast(`<span class="bk-pop">${rankSvg(rk.i, rk.cls, true)}</span><b>책갈피 승급! ${rk.name}</b><small>평생 ${rk.n}권</small>`, true);
