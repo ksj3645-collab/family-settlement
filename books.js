@@ -207,12 +207,20 @@ function pinIcons(uid, yb, yr) {
   const e = earnedOf(uid, yb, yr), cu = customOf(uid, yr);
   return pinsOf(uid).map(id => { const s = stepById(id); if (s && e[id]) return `<i class="pin ${TIER[s.t][1]}" title="${esc(s.name)}">${s.g.icon}</i>`; const c = cu.find(x => x.id === id); return c ? `<i class="pin uq" title="${esc(c.name)}">${esc(c.icon)}</i>` : ''; }).join('');
 }
+// 가족 책장 페이지: 한 쪽에 5권
+const PER = 5; let fpage = 0;
+function pager(n) {
+  const pages = Math.ceil(n / PER); if (pages <= 1) return '';
+  if (fpage >= pages) fpage = pages - 1;
+  const st = Math.max(0, Math.min(fpage - 2, pages - 5)), nums = Array.from({ length: Math.min(5, pages) }, (_, i) => st + i);
+  return `<div class="bk-pg"><button data-fp="${fpage - 1}" ${fpage ? '' : 'disabled'}>‹</button>${nums.map(i => `<button data-fp="${i}" class="${i === fpage ? 'on' : ''}">${i + 1}</button>`).join('')}<button data-fp="${fpage + 1}" ${fpage < pages - 1 ? '' : 'disabled'}>›</button><small>${n}권</small></div>`;
+}
 function shelfView() {
   const yb = yearBooks(year), me = fam.name, mine = yb.filter(b => b.uid === user.uid);
   const e = earnedOf(user.uid, yb, year), st = famStats(yb, year), cu = customOf(user.uid, year);
   const cnt = Object.keys(e).length + cu.length, total = STEPS.length + cu.length, title = (D.users[user.uid] || {}).title;
   const due = isParent() ? dueRewards(yb) : [];
-  const feed = [...yb].sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at)).slice(0, 30);
+  const feed = [...yb].sort((a, b) => (b.date + b.at).localeCompare(a.date + a.at));
   const L = levelOf(user.uid, yb), R = rw('crown0'), now = new Date(), cm = now.getMonth() + 1, isNow = +year === now.getFullYear();
   const ch = CHALLENGES[cm - 1], chDone = isNow && missionDone(mine, yb, cm), MR = rw('mission'), mKey = `${user.uid}__${year}__m${String(cm).padStart(2, '0')}`;
   const k = yb.filter(b => mm(b) === cm && KIDS.includes(b.name)).length, p = yb.filter(b => mm(b) === cm && PARENTS.includes(b.name)).length;
@@ -220,10 +228,10 @@ function shelfView() {
   const sg = season && GROUPS.find(g => g.id === season), sv = sg && valOf(sg, user.uid, yb, year);
   return `
   ${ladderCard(user.uid)}
-  <div class="sec">가족 책장</div>
-  <div class="card">${feed.map(b => `<div class="bk-it">${coverImg(b)}<div class="bk-bd"><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
+  <div class="sec bk-feedsec">가족 책장</div>
+  <div class="card">${feed.slice(fpage * PER, fpage * PER + PER).map(b => `<div class="bk-it">${coverImg(b)}<div class="bk-bd"><b>${esc(b.title)}</b> <span class="bk-st">${'★'.repeat(b.stars || 0)}</span>${b.rec ? ' <span class="bk-tag">💌 추천</span>' : ''}${b.genre ? ` <span class="bk-tag">${esc(b.genre)}</span>` : ''}
       <div class="tv-sub">${mark(b.uid)}<span class="bk-who w-${FAMILY.indexOf(b.name)}">${esc(SHORT[b.name] || b.name)}${yb.filter(x => x.uid === b.uid).length >= CROWN ? ' 👑' : ''}</span> ${md(b.date)}${b.author ? ' · ' + esc(b.author) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
-      ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>
+      ${b.uid === user.uid ? `<button class="tv-link" data-edit="${esc(b.id)}">수정</button>` : ''}</div>`).join('') || '<div class="tv-sub">아직 기록이 없습니다. 첫 책을 기록해 보세요!</div>'}</div>${pager(feed.length)}
   <section class="card bk-me"><div class="ch"><h3>${mark(user.uid)}${esc(me)}${crown(L.crown)} ${title ? `<span class="bk-ttl">${esc(title)}</span>` : ''}<span class="bk-pins">${pinIcons(user.uid, yb, year)}</span></h3><span class="badge">${year}년 ${mine.length}권</span></div>
     <div class="bk-lv ${L.crown ? 'on' : ''}"><b>Lv.${L.lv}</b><span>${L.name}</span><small>${L.crown ? '👑 왕관 달성!' : `왕관까지 ${CROWN - L.lv}권${R ? ` · 🎁 ${rewardTxt(R)}` : ''}`}</small></div><div class="bk-prog bk-xp"><i style="width:${Math.min(L.lv / CROWN, 1) * 100}%"></i></div>
     ${(() => { const r = rankOf(user.uid); return `<div class="tv-sub bk-rk" data-act="ranks">${mark(user.uid)} ${r.name} 책갈피 · 평생 ${r.n}권${r.next ? ` · ${r.next[0] - r.n}권 더 읽으면 ${r.next[1]}` : ' · 최고 계급!'}</div>`; })()}
@@ -417,13 +425,14 @@ function editSheet(id) {
 function bind() {
   const $ = s => host.querySelector(s), $$ = s => host.querySelectorAll(s);
   $$('[data-bv]').forEach(b => b.onclick = () => { view = b.dataset.bv; draw(); scrollTo(0, 0); });
-  $$('[data-yr]').forEach(b => b.onclick = () => { year = b.dataset.yr; draw(true); });
+  $$('[data-yr]').forEach(b => b.onclick = () => { year = b.dataset.yr; fpage = 0; draw(true); });
   $$('[data-star]').forEach(b => b.onclick = () => { stars = +b.dataset.star; $$('[data-star]').forEach(x => x.classList.toggle('on', +x.dataset.star <= stars)); });
   $$('[data-genre]').forEach(b => b.onclick = () => { genre = genre === b.dataset.genre ? '' : b.dataset.genre; $$('[data-genre]').forEach(x => x.classList.toggle('on', x.dataset.genre === genre)); });
   $$('[data-g]').forEach(b => b.onclick = () => groupSheet(b.dataset.g));
   $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
   $$('[data-pay]').forEach(b => b.onclick = () => api.set('payouts/' + b.dataset.pay, { paid: true, at: new Date().toISOString(), by: fam.name }).then(() => toast('지급 완료로 표시했습니다')).catch(fail));
   $$('[data-edit]').forEach(b => b.onclick = () => editSheet(b.dataset.edit));
+  $$('[data-fp]').forEach(b => b.onclick = () => { fpage = +b.dataset.fp; draw(true); const sc = host.querySelector('.bk-feedsec'); if (sc) sc.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   $$('[data-setrw]').forEach(b => b.onclick = () => rewardSheet(b.dataset.setrw));
   $$('[data-act=ranks]').forEach(rkb => rkb.onclick = () => { const me = rankOf(user.uid); sheet(`<h3>🔖 책갈피 계급표</h3><p class="note">평생 읽은 권수로 올라가고 절대 초기화되지 않아요. 올라갈수록 모양이 멋지게 바뀝니다. ???는 그 앞 단계에 가야 공개돼요.</p><div class="bk-ladder">${RANKS.map((r, i) => ladderCell(r, i, me, false)).join('')}</div><div class="bk-ladtx">${RANKS.map((r, i) => i <= me.i + 1 ? `<div><b>${r[3]}</b> · ${r[0]}권 · ${r[4]}</div>` : `<div class="tv-sub"><b>???</b> · ${r[0]}권</div>`).join('')}</div>`); });
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
@@ -438,7 +447,7 @@ function bind() {
     sv.disabled = true;
     try {
       await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString(), ...(cover ? { cover } : {}) });
-      stars = 0; genre = ''; cover = ''; year = y; cache.clear();
+      stars = 0; genre = ''; cover = ''; fpage = 0; year = y; cache.clear();
       const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
       const rk = rankOf(user.uid);
       if (rk.i > rk0) toast(`<span class="bk-pop">${rankSvg(rk.i, rk.cls, true)}</span><b>책갈피 승급! ${rk.name}</b><small>평생 ${rk.n}권</small>`, true);
