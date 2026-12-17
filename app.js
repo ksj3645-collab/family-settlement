@@ -663,3 +663,20 @@
     main.querySelectorAll('[data-me]').forEach(b => b.onclick = () => famMod.fam.api.merge('users/' + famState.user.uid, { name: b.dataset.me }).catch(e => toast('저장하지 못했습니다: ' + (e.code || e.message))));
   }
 })();
+
+// 휴대폰 키보드가 아래에서 올라오는 입력 창(.sheet)을 가리지 않게: 키보드 높이만큼 창을 올리고, 누른 칸을 보이는 곳으로 스크롤
+(function () {
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement;
+  const fit = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    root.style.setProperty('--kb', kb + 'px');
+    root.style.setProperty('--vvh', vv.height + 'px');
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+  document.addEventListener('focusin', e => {
+    const t = e.target;
+    if (!t.matches || !t.matches('input:not([type=checkbox]):not([type=file]), textarea, select') || !t.closest('.sheet')) return;
+    setTimeout(() => t.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
+  });
+})();
