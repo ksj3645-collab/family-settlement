@@ -253,21 +253,7 @@ function shelfView() {
       return `<div class="bk-dr"><div class="bk-dt"><span class="bk-who w-${FAMILY.indexOf(d.name)}">${esc(SHORT[d.name] || d.name)}</span> ${esc(d.s.name)} · <b>${rewardTxt(d.r)}</b>${rq ? '<em class="bk-rq">받기 요청</em>' : ''}</div>
         <div class="bk-pm" data-pmk="${esc(d.key)}">${PAYM.map((m, i) => `<button data-pm="${m}" class="${i ? '' : 'on'}">${m}</button>`).join('')}<button class="bk-pay" data-pay="${esc(d.key)}">지급 완료</button></div></div>`; }).join('')}</div>` : ''}
   ${payLog()}
-  <div class="card bk-add"><h3>책 기록하기</h3>
-    <input class="input" id="bkTitle" maxlength="80" placeholder="책 제목">
-    ${coverPick('bkCover', cover)}
-    <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${i <= stars ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
-    <div class="bk-genres">${GENRES.map(x => `<button data-genre="${x}" class="${x === genre ? 'on' : ''}">${x}</button>`).join('')}</div>
-    <input class="input" id="bkNote" maxlength="200" placeholder="한 줄 후기 (선택)">
-    <details class="bk-more"><summary>더보기 (작가 · 시리즈 · 추천 · 날짜)</summary>
-      <input class="input" id="bkAuthor" maxlength="40" placeholder="작가 (같은 작가 3권 → 작가 팬 배지)">
-      <input class="input" id="bkSeries" maxlength="40" placeholder="시리즈 이름 (예: 해리 포터)">
-      <label class="tv-check"><input type="checkbox" id="bkEnd"><span><b>시리즈 마지막 권</b><small>끝까지 읽으면 '시리즈 완주' 배지</small></span></label>
-      <label class="tv-check"><input type="checkbox" id="bkRec"><span><b>가족에게 추천</b><small>가족이 읽고 별 4개 이상 주면 '책 추천인' 배지</small></span></label>
-      <div class="bk-row"><label class="tv-sub" for="bkDate">읽은 날</label><input class="input bk-date" id="bkDate" type="date" value="${today()}"></div>
-    </details>
-    <button class="btn" data-act="save">저장</button>
-  </div>
+  <button class="bk-fab" data-act="add">＋ 책 기록</button>
   
   ${D.err ? `<div class="note err">${esc(D.err)}</div>` : ''}
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
@@ -605,13 +591,61 @@ function editSheet(id) {
   q('#edDel').onclick = () => { if (confirm('이 기록을 지울까요?')) api.del('books/' + id).then(() => { cache.clear(); close(); }).catch(fail); };
 }
 
+// ---------- 책 기록하기: 떠 있는 '＋ 책 기록' 버튼 → 아래에서 올라오는 입력 창 ----------
+function addSheet() {
+  stars = 0; genre = ''; cover = '';
+  const sh = sheet(`  <h3>📖 책 기록하기</h3>
+    <input class="input" id="bkTitle" maxlength="80" placeholder="책 제목" autocomplete="off"><div class="bk-ac" id="bkAc"></div>
+    ${coverPick('bkCover', cover)}
+    <div class="bk-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}" class="${i <= stars ? 'on' : ''}" aria-label="별 ${i}개">★</button>`).join('')}</div>
+    <div class="bk-genres">${GENRES.map(x => `<button data-genre="${x}" class="${x === genre ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <input class="input" id="bkNote" maxlength="200" placeholder="한 줄 후기 (선택)">
+    <details class="bk-more"><summary>더보기 (작가 · 시리즈 · 추천 · 날짜)</summary>
+      <input class="input" id="bkAuthor" maxlength="40" placeholder="작가 (같은 작가 3권 → 작가 팬 배지)">
+      <input class="input" id="bkSeries" maxlength="40" placeholder="시리즈 이름 (예: 해리 포터)">
+      <label class="tv-check"><input type="checkbox" id="bkEnd"><span><b>시리즈 마지막 권</b><small>끝까지 읽으면 '시리즈 완주' 배지</small></span></label>
+      <label class="tv-check"><input type="checkbox" id="bkRec"><span><b>가족에게 추천</b><small>가족이 읽고 별 4개 이상 주면 '책 추천인' 배지</small></span></label>
+      <div class="bk-row"><label class="tv-sub" for="bkDate">읽은 날</label><input class="input bk-date" id="bkDate" type="date" value="${today()}"></div>
+    </details>
+    <button class="btn" data-act="save">저장</button>
+`), $ = q => sh.querySelector(q), $$ = q => sh.querySelectorAll(q);
+  $$('[data-star]').forEach(b => b.onclick = () => { stars = +b.dataset.star; $$('[data-star]').forEach(x => x.classList.toggle('on', +x.dataset.star <= stars)); });
+  $$('[data-genre]').forEach(b => b.onclick = () => { genre = genre === b.dataset.genre ? '' : b.dataset.genre; $$('[data-genre]').forEach(x => x.classList.toggle('on', x.dataset.genre === genre)); });
+  bindCover(sh, 'bkCover', d => { cover = d; });
+  // 제목 자동 채우기: 가족이 이미 기록한 책
+  const ti = $('#bkTitle'), ac = $('#bkAc');
+  ti.oninput = () => { const q = norm(ti.value); if (!q) { ac.innerHTML = ''; return; }
+    const seen = new Map(); Object.values(D.books).sort((a, b) => String(b.at).localeCompare(String(a.at))).forEach(b => { const k = norm(b.title); if (k.includes(q) && !seen.has(k)) seen.set(k, b); });
+    const list = [...seen.values()].slice(0, 4);
+    ac.innerHTML = list.map((b, i) => `<button data-ac="${i}"><b>${esc(b.title)}</b><small>${[esc(b.author), esc(b.genre), `${esc(SHORT[b.name] || b.name)}이(가) 읽음`].filter(Boolean).join(' · ')}</small></button>`).join('');
+    ac.querySelectorAll('[data-ac]').forEach(x => x.onclick = () => { const b = list[+x.dataset.ac]; ti.value = b.title; $('#bkAuthor').value = b.author || ''; if (b.series) $('#bkSeries').value = b.series;
+      genre = b.genre || ''; $$('[data-genre]').forEach(y => y.classList.toggle('on', y.dataset.genre === genre));
+      if (okCover(b.cover) && !cover) { cover = b.cover; const sp = sh.querySelector('[data-cvp="bkCover"]'); sp.classList.remove('ph'); sp.innerHTML = `<img src="${b.cover}" alt="">`; sp.nextElementSibling.querySelector('small').textContent = '가족이 올린 표지 · 누르면 바꾸기'; }
+      ac.innerHTML = ''; }); };
+  const sv = $('[data-act=save]');
+  if (sv) sv.onclick = async () => {
+    const title = $('#bkTitle').value.trim(), date = $('#bkDate').value || today();
+    if (!title) return toast('책 제목을 적어 주세요');
+    if (!stars) return toast('별점을 눌러 주세요');
+    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y), y), rk0 = rankOf(user.uid).i, n0 = rankOf(user.uid).n;
+    sv.disabled = true;
+    try {
+      await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString(), ...(cover ? { cover } : {}) });
+      stars = 0; genre = ''; cover = ''; fpage = 0; year = y; cache.clear();
+      const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
+      const rk = rankOf(user.uid);
+      close(); draw();
+      if (!document.querySelector('.bk-cel') && !checkCelebrate()) toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
+    } catch (e) { fail(e); sv.disabled = false; }
+  };
+  setTimeout(() => ti.focus(), 250);
+}
+
 // ---------- 동작 ----------
 function bind() {
   const $ = s => host.querySelector(s), $$ = s => host.querySelectorAll(s);
   $$('[data-bv]').forEach(b => b.onclick = () => { view = b.dataset.bv; draw(); scrollTo(0, 0); });
   $$('[data-yr]').forEach(b => b.onclick = () => { year = b.dataset.yr; fpage = 0; draw(true); });
-  $$('[data-star]').forEach(b => b.onclick = () => { stars = +b.dataset.star; $$('[data-star]').forEach(x => x.classList.toggle('on', +x.dataset.star <= stars)); });
-  $$('[data-genre]').forEach(b => b.onclick = () => { genre = genre === b.dataset.genre ? '' : b.dataset.genre; $$('[data-genre]').forEach(x => x.classList.toggle('on', x.dataset.genre === genre)); });
   $$('[data-g]').forEach(b => b.onclick = () => groupSheet(b.dataset.g));
   $$('[data-cu]').forEach(b => b.onclick = () => customSheet(b.dataset.cu));
   $$('[data-pm]').forEach(b => b.onclick = () => b.parentNode.querySelectorAll('[data-pm]').forEach(x => x.classList.toggle('on', x === b)));
@@ -641,23 +675,7 @@ function bind() {
   { const m = $('.bn-map .cur'); if (m) m.parentNode.scrollLeft = m.offsetLeft - 90; }
   const tl = $('[data-act=title]'); if (tl) tl.onclick = titleSheet;
   const cg = $('[data-act=custom]'); if (cg) cg.onclick = giveSheet;
-  bindCover(host, 'bkCover', d => { cover = d; });
-  const sv = $('[data-act=save]');
-  if (sv) sv.onclick = async () => {
-    const title = $('#bkTitle').value.trim(), date = $('#bkDate').value || today();
-    if (!title) return toast('책 제목을 적어 주세요');
-    if (!stars) return toast('별점을 눌러 주세요');
-    const y = date.slice(0, 4), before = earnedOf(user.uid, yearBooks(y), y), rk0 = rankOf(user.uid).i, n0 = rankOf(user.uid).n;
-    sv.disabled = true;
-    try {
-      await api.add('books', { uid: user.uid, name: fam.name, title, stars, genre, note: $('#bkNote').value.trim(), author: $('#bkAuthor').value.trim(), series: $('#bkSeries').value.trim(), seriesEnd: $('#bkEnd').checked, rec: $('#bkRec').checked, date, at: new Date().toISOString(), ...(cover ? { cover } : {}) });
-      stars = 0; genre = ''; cover = ''; fpage = 0; year = y; cache.clear();
-      const yb = yearBooks(y), after = earnedOf(user.uid, yb, y), fresh = STEPS.filter(s => after[s.id] && !before[s.id]), lv = levelOf(user.uid, yb);
-      const rk = rankOf(user.uid);
-      draw();
-      if (!document.querySelector('.bk-cel') && !checkCelebrate()) toast(`<span class="bk-pop">⬆</span><b>레벨 업! Lv.${lv.lv}</b><small>${lv.lv < CROWN ? `왕관까지 ${CROWN - lv.lv}권` : lv.name}</small>`, true);
-    } catch (e) { fail(e); sv.disabled = false; }
-  };
+  const ad = $('[data-act=add]'); if (ad) ad.onclick = addSheet;
 }
 
 let started = false;
