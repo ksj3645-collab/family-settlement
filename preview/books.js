@@ -9,6 +9,10 @@
 import { initFamily, onFamily, fam, PARENTS, KIDS } from './family.js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 글 속 인터넷 주소(유튜브 등)를 누르면 새 창으로 열리는 링크로
+const linky = s => esc(s).replace(/(?:https?:\/\/|www\.)[^\s<]+/gi, m => {
+  const u = m.replace(/(?:[.,!?)\]]|&quot;|&#39;|&gt;)+$/, ''), rest = m.slice(u.length), h = /^www\./i.test(u) ? 'https://' + u : u;
+  return `<a class="bk-url" href="${h}" target="_blank" rel="noopener noreferrer">${u}</a>${rest}`; });
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const md = iso => { const [, m, d] = String(iso).split('-'); return `${+m}.${+d}`; };
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
@@ -523,7 +527,7 @@ function social(b) {
   const chips = cnt.map(([e, a]) => `<button class="bk-rx ${e === mineE ? 'on' : ''}" data-rx="${esc(b.id)}" data-e="${e}">${e} ${a.length}</button>`).join('');
   const who = cnt.length ? `<div class="bk-rxw">${cnt.map(([e, a]) => `${e} ${a.map(r => nm(r.name)).join('·')}`).join(' · ')}</div>` : '';
   const pick = openRx === b.id ? `<div class="bk-rxp">${EMO.map(([e, n]) => `<button data-rx="${esc(b.id)}" data-e="${e}" class="${e === mineE ? 'on' : ''}">${e}<small>${n}</small></button>`).join('')}</div>` : '';
-  const rps = rpOf(b.id).map(r => `<div class="bk-rp"><span class="bk-who w-${FAMILY.indexOf(r.name)}">${nm(r.name)}</span> ${esc(r.text)} <small>${dd(r.at)}</small>${r.uid === user.uid ? ` <button class="tv-link" data-rpdel="${esc(r.rid)}">지우기</button>` : ''}</div>`).join('');
+  const rps = rpOf(b.id).map(r => `<div class="bk-rp"><span class="bk-who w-${FAMILY.indexOf(r.name)}">${nm(r.name)}</span> ${linky(r.text)} <small>${dd(r.at)}</small>${r.uid === user.uid ? ` <button class="tv-link" data-rpdel="${esc(r.rid)}">지우기</button>` : ''}</div>`).join('');
   const inp = openRp === b.id ? `<div class="bk-rpi"><input class="input" id="rpIn" maxlength="60" placeholder="한마디 남기기 (60자)"><button class="btn" data-rpgo="${esc(b.id)}">등록</button></div>` : '';
   return `<div class="bk-rxs">${chips}<button class="bk-rx add" data-rxo="${esc(b.id)}" aria-label="반응 달기">＋ 반응</button><button class="bk-rx add" data-rpo="${esc(b.id)}">💬 한마디</button></div>${who}${pick}${rps}${inp}`;
 }
@@ -578,7 +582,7 @@ function bindCount(root, id) {
   t.addEventListener('input', f); f();
 }
 const noteHtml = n => { n = String(n || '').trim(); if (!n) return ''; const long = n.length > 90 || n.split('\n').length > 3;
-  return `<div class="bk-note${long ? ' clip' : ''}">${esc(n)}</div>${long ? '<button class="tv-link bk-more2" data-more>더보기</button>' : ''}`; };
+  return `<div class="bk-note${long ? ' clip' : ''}">${linky(n)}</div>${long ? '<button class="tv-link bk-more2" data-more>더보기</button>' : ''}`; };
 
 // 내 기록 수정: 제목·별점·장르·후기·작가·시리즈·추천·날짜. 지우기도 여기서.
 function editSheet(id) {
