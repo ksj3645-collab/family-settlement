@@ -6,7 +6,7 @@
  * users/<uid>      {name, title(칭호), pins:[대표 배지 최대 3개]}
  * 배지·레벨은 매년 1월에 새로 시작하고, 책 기록을 날짜순으로 다시 돌려 계산합니다(따로 저장하지 않음).
  * 지난해 기록은 '한 해 돌아보기 → 명예의 전당'에 남습니다. */
-import { initFamily, onFamily, fam, PARENTS, KIDS } from './family.js';
+import { initFamily, onFamily, fam, isParent, PARENTS, KIDS } from './family.js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // 글 속 인터넷 주소(유튜브 등)를 누르면 새 창으로 열리는 링크로
@@ -149,11 +149,13 @@ const rw = id => D.rewards[id] || (/^m\d\d$/.test(id) ? D.rewards.mission : DEF_
 
 // ---------- 상태 ----------
 const D = { books: {}, rewards: {}, payouts: {}, users: {}, custom: {}, reacts: {}, replies: {}, ready: false, err: '' };
-let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', cover = '', listeners = [];
+let api = null, user = null, host = null, view = 'shelf', year = String(new Date().getFullYear()), stars = 0, genre = '', cover = '', listeners = [], drawing = 0;
+const live = new Set(); // 실제 자료가 도착한 컬렉션(그 전에는 기기에 남겨 둔 지난 자료)
+// 자료가 한꺼번에 여러 개 도착해도 화면은 한 번만 다시 그림
+const drawSoon = () => { if (!drawing) drawing = requestAnimationFrame(() => { drawing = 0; draw(true); }); };
 const yearBooks = y => Object.entries(D.books).map(([id, b]) => ({ id, ...b })).filter(b => String(b.date).startsWith(y));
 const people = () => Object.entries(D.users).map(([uid, v]) => ({ uid, ...v })).filter(p => FAMILY.includes(p.name)).sort((a, b) => FAMILY.indexOf(a.name) - FAMILY.indexOf(b.name));
 const customOf = (uid, yr) => Object.entries(D.custom).map(([id, c]) => ({ id: 'cu_' + id, ...c })).filter(c => c.to === uid && String(c.date).startsWith(yr));
-const isParent = () => fam.role === 'parent';
 const fail = e => toast('저장하지 못했습니다' + (e && e.code === 'permission-denied' ? ' (권한 없음)' : ''));
 function toast(t, big) { let el = document.getElementById('bkToast'); if (!el) { el = document.createElement('div'); el.id = 'bkToast'; el.className = 'tv-toast'; document.body.appendChild(el); } el.innerHTML = t; el.classList.toggle('bk-big', !!big); el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), big ? 3200 : 1800); }
 
@@ -163,9 +165,11 @@ async function init() {
     api = f.api; const was = user && user.uid; user = f.state === 'in' ? f.user : null;
     if (user && was !== user.uid) {
       listeners.splice(0).forEach(x => x());
-      const put = k => rows => { D[k] = Object.fromEntries(rows); D.ready = true; cache.clear(); draw(true); };
-      const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
-      listeners.push(...['books', 'rewards', 'payouts', 'users', 'custom'].map(k => api.watch(k, put(k), err)));
+      const got = new Set(); live.clear(); D.ready = false;
+      const put = k => rows => { D[k] = Object.fromEntries(rows); got.add(k); if (got.has('books') && got.has('users')) D.ready = true; cache.clear(); drawSoon(); };
+      const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); D.ready = true; draw(); };
+      const on = k => () => { live.add(k); drawSoon(); };
+      listeners.push(...['books', 'rewards', 'payouts', 'users', 'custom'].map(k => api.watch(k, put(k), err, on(k))));
       listeners.push(...['reacts', 'replies'].map(k => api.watch(k, put(k), () => { })));   // 규칙 게시 전엔 조용히 빈 값
       if (api.demo && !Object.keys(api.mem.users || {}).length) seedDemo();
     }
@@ -263,10 +267,6 @@ function shelfView() {
   <p class="note">책 1권마다 1레벨, Lv.15 왕관. 이름 옆 책갈피 색은 평생 읽은 권수로 정해지고 초기화되지 않습니다. 레벨과 배지는 매년 1월에 새로 시작하고, 지난해 기록은 '명예의 전당'에 남습니다.${api.demo ? ' (미리보기: 저장되지 않음)' : ''}</p>`;
 }
 // 책갈피 계급표: 지금·다음 단계는 모양을 보여 주고, 그 뒤는 실루엣과 ???
-function ladderCell(r, i, me, full) {
-  const open = full || i <= me.i + 1, cls = i === me.i ? 'cur' : i === me.i + 1 ? 'nx' : i > me.i ? 'up' : 'done';
-  return `<div class="${cls}">${rankSvg(i, r[2], true).replace('class="rk', open ? 'class="rk' : 'class="rk sil')}<b>${open ? r[3] : '???'}</b><small>${r[0]}권~</small>${full ? `<em>${r[4]}</em>` : i === me.i + 1 ? '<em>다음 목표!</em>' : i === me.i ? '<em>지금 나</em>' : ''}</div>`;
-}
 // ---------- 책갈피 계급표: 밤하늘 카드 + 모험 지도 + 책갈피의 탑, 평생 50·100권 큰 보상 ----------
 const LIFE = [[50, 'life50'], [100, 'life100']];
 const TW = Array.from({ length: 26 }, (_, i) => `<i class="bn-tw" style="left:${(i * 37) % 100}%;top:${(i * 53) % 100}%;animation-delay:-${(i * .37).toFixed(2)}s"></i>`).join('');
@@ -397,7 +397,7 @@ function celItems() {
   return out;
 }
 function checkCelebrate() {
-  if (celBusy || !user || !host || !D.ready || view !== 'shelf' || document.querySelector('.bk-cel')) return false;
+  if (celBusy || !user || !host || !D.ready || !['books', 'users', 'rewards'].every(k => live.has(k)) || view !== 'shelf' || document.querySelector('.bk-cel')) return false;
   const u = D.users[user.uid]; if (!u || !u.name) return false;
   const done = new Set(u.cel || []), todo = celItems().filter(x => !done.has(x.key));
   if (!todo.length) return false;
@@ -709,4 +709,3 @@ export function mount(el) {
 }
 export function unmount() { host = null; close(); }
 export function backToTop() { view = 'shelf'; }
-export { RANKS, rankSvg };

@@ -8,7 +8,7 @@
  *   reviews/<여행ID>__<uid> {trip, uid, name, text, at}
  *   m100/m<번호>     {date}  여행 없이 인증한 명산
  *   meta/m100        {list:[[산이름, 인증일], ...]}  BAC 앱 기준 목록
- *   users/<uid>      {name:'김성진'|'강아라'}  처음 로그인할 때 고름 (후기·사진 이름 표시)
+ *   users/<uid>      {name}  처음 로그인할 때 app.js 에서 고름 (후기·사진 이름 표시)
  * '월 고정비로 넣기'를 체크하면 PC 자동 반영 프로그램이 정산 엑셀 '대리운전 고정비' 표에 넣고 status를 '반영'으로 바꿉니다. */
 import { initFamily, onFamily, fam } from './family.js';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,6 +29,9 @@ const navUrl = it => { const [la, ln] = String(it.xy || '').split(',').map(Numbe
 const D = { plans: {}, recs: {}, photos: {}, reviews: {}, m100: {}, users: {}, base: [], ready: false, err: '' };
 let api = null, user = null, authState = 'loading', host = null, view = 'list', mFilter = 'all', dayPick = {};
 const listeners = [];
+let drawing = 0;
+// 자료가 한꺼번에 여러 개 도착해도 화면은 한 번만 다시 그림
+const drawSoon = () => { if (!drawing) drawing = requestAnimationFrame(() => { drawing = 0; draw(true); }); };
 
 // 로그인·저장소는 family.js(가족노트 공통)가 맡고, 여기서는 여행 자료만 구독합니다.
 async function initStore() {
@@ -42,11 +45,11 @@ async function initStore() {
   });
 }
 function subscribe() {
-  const put = key => rows => { D[key] = Object.fromEntries(rows); D.ready = true; draw(true); };
-  const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); draw(); };
+  const put = key => rows => { D[key] = Object.fromEntries(rows); if (key === 'plans') D.ready = true; drawSoon(); };
+  const err = e => { D.err = '자료를 읽지 못했습니다: ' + (e.code || e.message); D.ready = true; draw(); };
   listeners.push(api.watch('users', put('users'), err), api.watch('plans', put('plans'), err), api.watch('recs', put('recs'), err), api.watch('reviews', put('reviews'), err), api.watch('m100', put('m100'), err),
-    api.watch('photos', rows => { const g = {}; rows.forEach(([id, p]) => (g[p.trip] = g[p.trip] || []).push({ id, ...p })); Object.values(g).forEach(a => a.sort((x, y) => String(x.at).localeCompare(String(y.at)))); D.photos = g; draw(true); }, err),
-    api.watch('meta', rows => { const m = rows.find(r => r[0] === 'm100'); D.base = m ? m[1].list || [] : []; draw(true); }, err));
+    api.watch('photos', rows => { const g = {}; rows.forEach(([id, p]) => (g[p.trip] = g[p.trip] || []).push({ id, ...p })); Object.values(g).forEach(a => a.sort((x, y) => String(x.at).localeCompare(String(y.at)))); D.photos = g; drawSoon(); }, err),
+    api.watch('meta', rows => { const m = rows.find(r => r[0] === 'm100'); D.base = m ? m[1].list || [] : []; drawSoon(); }, err));
 }
 // 미리보기: travel-demo.local.js 가 window.TRAVEL_DEMO 를 넣어 주면 그 자료를 메모리 저장소에 넣음
 function seedDemo() {
@@ -84,21 +87,12 @@ function draw(keep) {
   if (!host) return;
   host.classList.toggle('kid', kid());
   const y = scrollY;
-  if (authState === 'loading') host.innerHTML = `<div class="empty">여행 자료를 불러오는 중입니다…</div>`;
-  else if (authState === 'out') host.innerHTML = loginView();
-  else if (D.ready && !api.demo && !myName()) host.innerHTML = `<div class="lock"><h2>누구신가요?</h2><p>후기와 사진에 표시할 이름을 한 번만 골라 주세요.</p><div class="row2">${['김성진', '강아라'].map(n => `<button class="btn" data-me="${n}">${n}</button>`).join('')}</div></div>`;
+  if (authState !== 'in' || !D.ready) host.innerHTML = `<div class="empty">여행 자료를 불러오는 중입니다…</div>`;
   else if (view === 'm100') host.innerHTML = mountainsView();
   else if (view.startsWith('trip:') && D.plans[view.slice(5)]) host.innerHTML = detailView(D.plans[view.slice(5)]);
   else { view = 'list'; host.innerHTML = listView(); }
   bindAll();
   if (keep) scrollTo(0, y);
-}
-
-function loginView() {
-  return `<div class="lock"><h2>여행 메뉴 로그인</h2><p>여행 기록은 두 분 계정으로만 보고 쓸 수 있습니다. 한 번 로그인하면 이 기기에서 유지됩니다.</p>
-    <input class="input" id="tvEmail" type="email" autocomplete="username" placeholder="이메일" >
-    <input class="input" id="tvPw" type="password" autocomplete="current-password" placeholder="비밀번호">
-    <div class="err" id="tvErr"></div><button class="btn" id="tvLogin">로그인</button></div>`;
 }
 
 function listView() {
@@ -222,13 +216,6 @@ function bindAll() {
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $$('[data-trip]').forEach(b => b.onclick = () => go('trip:' + b.dataset.trip));
   $$('[data-mf]').forEach(b => b.onclick = () => { mFilter = b.dataset.mf; draw(true); });
-  $$('[data-me]').forEach(b => b.onclick = () => api.set('users/' + user.uid, { name: b.dataset.me }).catch(fail));
-  const login = $('#tvLogin');
-  if (login) login.onclick = async () => {
-    const e = $('#tvEmail').value.trim(), p = $('#tvPw').value; if (!e || !p) return;
-    login.disabled = true; $('#tvErr').textContent = '확인 중…';
-    try { await api.signIn(e, p); } catch (err) { $('#tvErr').textContent = '이메일 또는 비밀번호가 맞지 않습니다.'; login.disabled = false; }
-  };
   $$('[data-mdo]').forEach(b => b.onclick = () => askDate(D.base[+b.dataset.mdo][0], d => api.set('m100/m' + b.dataset.mdo, { date: d }).catch(fail)));
   $$('[data-mundo]').forEach(b => b.onclick = () => api.del('m100/m' + b.dataset.mundo).catch(fail));
   if (!view.startsWith('trip:')) return;
@@ -332,10 +319,9 @@ function serial(n) { const d = new Date(Math.round((n - 25569) * 86400000)); con
 let started = false;
 export function mount(el) {
   host = el; el.classList.toggle('kid', kid());
-  if (!started) { started = true; initStore().then(() => draw()).catch(e => { authState = 'in'; api = api || { demo: true }; D.err = '여행 저장소에 연결하지 못했습니다: ' + e.message; draw(); }); }
+  if (!started) { started = true; initStore().then(() => draw()).catch(e => { authState = 'in'; api = api || { demo: true }; D.ready = true; D.err = '여행 저장소에 연결하지 못했습니다: ' + e.message; draw(); }); }
   draw();
 }
 export function unmount() { host = null; }
 export function isSignedIn() { return authState === 'in' && !(api && api.demo); }
-export function signOut() { return api && api.signOut(); }
 export function backToList() { view = 'list'; }

@@ -2,10 +2,11 @@
  * Firebase 이메일 로그인 → users/<uid>.name 으로 누구인지 표시
  * 부모/아이 구분: Firestore 규칙에서 부모 이메일만 읽을 수 있는 roles/parent 문서를 읽어 봄
  *   읽히면 부모(정산·여행·독서), 거절되면 아이(여행·독서). 실제 권한은 규칙이 막고, 앱은 화면만 나눕니다.
+ *   빨리 열기(2026-12-29): 이 기기에 지난번 로그인·역할·이름과 자료가 있으면 그것으로 먼저 화면을 띄우고,
+ *   로그인 확인·역할 확인·새 자료 받기는 뒤에서 합니다. 실제 권한은 그대로 규칙이 막고, 확인 결과가 다르면 화면을 바꿉니다.
  *   성진 전용 '내 대시보드': 성진 이메일만 읽을 수 있는 roles/owner 문서가 읽히면 owner=true (2026-12-15) */
 import { FIREBASE_CONFIG } from './travel-config.js';
 
-const FB = 'https://www.gstatic.com/firebasejs/13.4.0/';
 export const PARENTS = ['김성진', '강아라'];
 export const KIDS = ['김소화', '김대건'];
 
@@ -27,43 +28,81 @@ export function initFamily() {
   return ready;
 }
 
-async function initFirebase() {
-  const [{ initializeApp }, A, F] = await Promise.all([import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]);
-  const app = initializeApp(FIREBASE_CONFIG);
-  const auth = A.getAuth(app);
-  await A.setPersistence(auth, A.browserLocalPersistence).catch(() => { });
-  const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache() });
-  let errCb = () => { };
-  fam.api = {
-    signIn: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
-    signOut: () => A.signOut(auth),
-    merge: (path, data) => F.setDoc(F.doc(db, path), enc(data), { merge: true }),
-    set: (path, data) => F.setDoc(F.doc(db, path), enc(data)),
-    del: path => F.deleteDoc(F.doc(db, path)),
-    add: (col, data) => F.addDoc(F.collection(db, col), enc(data)),
-    removeField: (path, field) => F.updateDoc(F.doc(db, path), { [field]: F.deleteField() }),
-    watch: (col, cb, onErr) => F.onSnapshot(F.collection(db, col), s => cb(s.docs.map(d => [d.id, dec(d.data())])), e => (onErr || errCb)(e)),
-    onError: f => { errCb = f; }
-  };
-  let unUser = null;
-  A.onAuthStateChanged(auth, async u => {
-    if (unUser) { unUser(); unUser = null; }
-    fam.user = u; fam.name = ''; fam.role = null; fam.owner = false;
-    if (!u) { fam.state = 'out'; return emit(); }
-    // 부모만 읽을 수 있는 문서(없어도 됨)를 읽어 보고 역할을 정함. 오프라인이면 지난번 값을 씀
-    const key = 'family.role.' + u.uid;
-    try { await F.getDoc(F.doc(db, 'roles/parent')); fam.role = 'parent'; }
-    catch (e) { fam.role = e.code === 'permission-denied' ? 'kid' : (localStorage.getItem(key) || 'kid'); }
-    try { localStorage.setItem(key, fam.role); } catch (e) { }
-    if (fam.role === 'parent') {
-      const ok = 'family.owner.' + u.uid;
-      try { await F.getDoc(F.doc(db, 'roles/owner')); fam.owner = true; }
-      catch (e) { fam.owner = e.code === 'permission-denied' ? false : localStorage.getItem(ok) === '1'; }
-      try { localStorage.setItem(ok, fam.owner ? '1' : '0'); } catch (e) { }
-    }
-    fam.state = 'in';
-    unUser = F.onSnapshot(F.doc(db, 'users/' + u.uid), s => { fam.name = (s.data() || {}).name || ''; emit(); }, () => emit());
+// ---------- 이 기기에 남겨 둔 지난번 자료(화면을 먼저 띄우는 용도) ----------
+// IndexedDB 'family-saved' : 'uid|컬렉션' → [[문서ID, 내용], ...]. 로그아웃하면 모두 지움. 사진(photos)은 커서 넣지 않음
+const NOSAVE = ['photos'];
+let sdb = null;
+const savedDb = () => sdb || (sdb = new Promise((res, rej) => { const r = indexedDB.open('family-saved', 1); r.onupgradeneeded = () => r.result.createObjectStore('rows'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+const savedOp = (mode, f) => savedDb().then(d => new Promise((res, rej) => { const q = f(d.transaction('rows', mode).objectStore('rows')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })).catch(() => null);
+const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
+const roleSaved = uid => { const role = ls.get('family.role.' + uid), name = ls.get('family.name.' + uid); return role && name ? { role, name, owner: role === 'parent' && ls.get('family.owner.' + uid) === '1' } : null; };
+// Firebase 가 이 기기에 저장해 둔 로그인(없으면 null)
+function lastUser() { try { const u = JSON.parse(localStorage.getItem(`firebase:authUser:${FIREBASE_CONFIG.apiKey}:[DEFAULT]`)); return u && u.uid ? { uid: u.uid, email: u.email } : null; } catch (e) { return null; } }
+
+function initFirebase() {
+  const fb = import('./vendor/firebase-13.4.0.js').then(F => {
+    const app = F.initializeApp(FIREBASE_CONFIG);
+    const auth = F.initializeAuth(app, { persistence: [F.browserLocalPersistence, F.indexedDBLocalPersistence] });
+    return { F, auth, db: F.initializeFirestore(app, { localCache: F.persistentLocalCache() }) };
   });
+  fam.api = {
+    signIn: (e, p) => fb.then(({ F, auth }) => F.signInWithEmailAndPassword(auth, e, p)),
+    signOut: () => fb.then(({ F, auth }) => F.signOut(auth)),
+    merge: (path, data) => fb.then(({ F, db }) => F.setDoc(F.doc(db, path), enc(data), { merge: true })),
+    set: (path, data) => fb.then(({ F, db }) => F.setDoc(F.doc(db, path), enc(data))),
+    del: path => fb.then(({ F, db }) => F.deleteDoc(F.doc(db, path))),
+    add: (col, data) => fb.then(({ F, db }) => F.addDoc(F.collection(db, col), enc(data))),
+    // cb(rows): 남겨 둔 자료로 먼저 한 번, 실제 자료가 다르면 다시. onLive: 실제 자료가 처음 도착했을 때 한 번
+    watch: (col, cb, onErr, onLive) => {
+      const key = (fam.user ? fam.user.uid : '') + '|' + col, keep = !NOSAVE.includes(col);
+      let un = null, dead = false, live = false, shown = null, dirty = true;
+      if (keep) savedOp('readonly', s => s.get(key)).then(rows => { if (rows && !dead && !live) { shown = JSON.stringify(rows); cb(rows); } });
+      fb.then(({ F, db }) => {
+        if (dead) return;
+        un = F.onSnapshot(F.collection(db, col), { includeMetadataChanges: true }, s => {
+          const first = !live, changed = first || s.docChanges().length > 0; live = true;
+          if (changed) dirty = true;
+          else if (!dirty || s.metadata.fromCache) return;
+          const rows = s.docs.map(d => [d.id, dec(d.data())]);
+          if (changed && !(first && shown === JSON.stringify(rows))) cb(rows);
+          if (first && onLive) onLive();
+          if (keep && dirty && !s.metadata.fromCache) { dirty = false; savedOp('readwrite', x => x.put(rows, key)); }
+        }, e => { live = true; if (e.code === 'permission-denied') savedOp('readwrite', x => x.delete(key)); onErr(e); });
+      }).catch(e => { if (!dead) onErr(e); });
+      return () => { dead = true; if (un) un(); };
+    }
+  };
+
+  // 지난번 로그인으로 먼저 화면 띄우기
+  const last = lastUser(), lastRole = last && roleSaved(last.uid);
+  if (lastRole) { fam.user = last; Object.assign(fam, lastRole); fam.state = 'in'; }
+
+  const started = fb.then(({ F, auth, db }) => {
+    let unUser = null;
+    F.onAuthStateChanged(auth, async u => {
+      if (unUser) { unUser(); unUser = null; }
+      if (!u) { Object.assign(fam, { user: null, state: 'out', role: null, owner: false, name: '' }); savedOp('readwrite', s => s.clear()); return emit(); }
+      const old = roleSaved(u.uid);
+      fam.user = u;
+      if (old) { Object.assign(fam, old); fam.state = 'in'; emit(); }
+      else { fam.name = ''; fam.role = null; fam.owner = false; fam.state = 'loading'; }
+      // 부모·성진만 읽을 수 있는 문서(없어도 됨)를 읽어 보고 역할을 정함. 확인할 수 없으면(오프라인) 지난번 값을 씀
+      const can = path => F.getDoc(F.doc(db, path)).then(() => true, e => e.code === 'permission-denied' ? false : null);
+      let roleOk = !!old, nameOk = !!old;
+      const done = () => { if (roleOk && nameOk) { fam.state = 'in'; emit(); } };
+      unUser = F.onSnapshot(F.doc(db, 'users/' + u.uid), s => {
+        if (!s.exists() && s.metadata.fromCache && fam.name) return; // 오프라인이라 아직 모름
+        fam.name = (s.data() || {}).name || ''; ls.set('family.name.' + u.uid, fam.name); nameOk = true; done();
+      }, () => { nameOk = true; done(); });
+      const [p, o] = await Promise.all([can('roles/parent'), can('roles/owner')]);
+      if (auth.currentUser !== u) return; // 그새 로그아웃
+      fam.role = p === null ? (ls.get('family.role.' + u.uid) || 'kid') : p ? 'parent' : 'kid';
+      fam.owner = fam.role === 'parent' && (o === null ? ls.get('family.owner.' + u.uid) === '1' : o);
+      ls.set('family.role.' + u.uid, fam.role); ls.set('family.owner.' + u.uid, fam.owner ? '1' : '0');
+      roleOk = true; done();
+    });
+  });
+  return lastRole ? Promise.resolve() : started;
 }
 
 // 미리보기: 설정이 없으면 이 화면 안에서만 동작(저장 안 됨). ?role=kid 아이 화면, ?role=wife 아라 화면(대시보드 없음)
@@ -83,9 +122,7 @@ function initDemo() {
     merge: async (p, d) => put(p, d, true), set: async (p, d) => put(p, d, false),
     del: async p => { const [c, id] = p.split('/'); if (mem[c]) delete mem[c][id]; fire(c); },
     add: async (c, d) => put(c + '/a' + Date.now() + Math.random().toString(36).slice(2, 6), d, false),
-    removeField: async (p, f) => { const [c, id] = p.split('/'); if (mem[c] && mem[c][id]) delete mem[c][id][f]; fire(c); },
-    watch: (c, cb) => { (subsOf[c] = subsOf[c] || []).push(cb); cb(Object.entries(mem[c] || {})); return () => { subsOf[c] = subsOf[c].filter(x => x !== cb); }; },
-    onError: () => { }
+    watch: (c, cb, onErr, onLive) => { (subsOf[c] = subsOf[c] || []).push(cb); cb(Object.entries(mem[c] || {})); if (onLive) onLive(); return () => { subsOf[c] = subsOf[c].filter(x => x !== cb); }; }
   };
   setTimeout(emit, 0);
   return Promise.resolve();
