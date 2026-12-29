@@ -15,7 +15,6 @@ const un = [];
 const D = { days: {}, pays: {}, year: {}, ready: 0, err: '', month: null, tab: 'day', saving: 0 };
 const COLS = [['point', '포인트'], ['cash', '현금'], ['account', '계좌'], ['supplies', '용품'], ['other', '기타지출']];
 const INCOME = ['point', 'cash', 'account'], COST = ['supplies', 'other'];
-const DAILY = 70000;
 
 const won = n => Math.round(n || 0).toLocaleString('ko-KR');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
